@@ -4,6 +4,7 @@ site_dir = "_docs-out"
 nav = [
   { "Colbound" = "index.md" },
   { "Getting Started" = "getting-started.md" },
+  { "Experimental queries" = "experimental.md" },
   { "Expressions" = "expr.md" },
   { "Frames" = "frame.md" },
   { "Row" = "row.md" },

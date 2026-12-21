@@ -3,7 +3,10 @@
 from importlib.resources import files
 from typing import assert_type
 
+import polars as pl
+
 import colbound as cb
+from colbound import experimental as cx
 
 
 class Person(cb.Shape):
@@ -36,3 +39,13 @@ assert updated.to_dicts() == [{"age": 42, "next_age": 43, "label": "42"}]
 history = people.with_columns(cb.concat_list((Person.age, 43)).alias("ages"))
 assert_type(history[history.s.ages].to_list(), list[list[int]])
 assert history[history.s.ages].to_list() == [[42, 43]]
+
+# The experimental projection should retain its output types outside the source tree.
+units = cx.column("units", pl.Int64)
+orders = cx.from_polars(pl.DataFrame({"units": [1, 2]}), units)
+totals = orders.select((units * 0.5).alias("cost")).filter(lambda s: s["cost"] > 0.5)
+assert_type(totals["cost"].to_list(), list[float])
+assert totals["cost"].to_list() == [1.0]
+average = orders.select(units.mean().alias("average"))
+assert_type(average["average"].to_list(), list[float | None])
+assert average["average"].to_list() == [1.5]
