@@ -1,0 +1,12 @@
+{
+    "[toml]": {
+        "editor.defaultFormatter": "tombi-toml.tombi"
+    },
+    "ty.importStrategy": "fromEnvironment",
+    "ty.diagnosticMode": "workspace",
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    "python.testing.pytestArgs": [
+        "tests"
+    ]
+}

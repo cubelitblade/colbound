@@ -1,0 +1,50 @@
+[project]
+name = "colbound"
+version = "0.1.0.dev0"
+description = "Static typing for Polars queries"
+readme = "README.md"
+requires-python = ">=3.15"
+license = "MIT"
+license-files = ["LICENSE", "licenses/polars.txt", "licenses/typol.txt"]
+authors = [{ name = "cubelitblade", email = "135247075+cubelitblade@users.noreply.github.com" }]
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "hypothesis>=6.177.1",
+  "license-audit>=1.0.0",
+  "pytest>=9.2.0",
+  "pytest-cov>=7.1.0",
+  "ruff>=0.17.8",
+  "rumdl>=0.4.3",
+  "tombi>=1.12.1",
+  "ty>=1.5.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.coverage.run]
+branch = true
+source = ["colbound"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.license-audit]
+policy = "permissive"
+fail-on-unknown = true
+
+[tool.license-audit.overrides]
+# some-package = "MIT"
+
+[tool.license-audit.ignored-packages]
+hypothesis = "MPL-2.0; development-only dependency used for property-based testing, neither modified nor redistributed."
+
+[tool.uv]
+preview-features = ["audit-command"]
+
+[tool.uv.audit]
+ignore-until-fixed = []

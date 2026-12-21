@@ -1,0 +1,58 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Audit dependencies
+        run: uv audit --locked
+
+      - name: Sync dependencies
+        run: uv sync --locked --dev --python 3.15
+
+      - name: Audit licenses
+        run: uv run --no-sync license-audit check
+
+      - name: Check
+        run: |
+          uv run --no-sync ruff format --check
+          uv run --no-sync tombi format --check
+          uv run --no-sync ruff check
+          uv run --no-sync rumdl check .
+          uv run --no-sync ty check
+
+      - name: Run tests
+        run: >
+          uv run --no-sync pytest
+          --cov
+          --cov-report=term-missing
+          --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
+
+      - name: Test the installed wheel
+        run: |
+          uv build
+          consumer=$(mktemp -d)
+          uv venv --python 3.15 "$consumer/.venv"
+          uv pip install --python "$consumer/.venv" dist/*.whl
+          cp tests/test_package.py "$consumer/"
+          cd "$consumer"
+          "$GITHUB_WORKSPACE/.venv/bin/license-audit" --target .venv --policy permissive check --fail-on-unknown
+          .venv/bin/python -I test_package.py
+          "$GITHUB_WORKSPACE/.venv/bin/ty" check --python .venv test_package.py

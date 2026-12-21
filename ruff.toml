@@ -1,0 +1,142 @@
+line-length = 120
+indent-width = 4
+preview = false
+unsafe-fixes = false
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+docstring-code-format = true
+
+[lint]
+preview = true
+explicit-preview-rules = true
+
+select = [
+  # basic code quality
+  "E",
+  "W",
+  "F",
+  "B",
+  "A",
+  "ARG",
+  "PIE",
+  "RUF",
+
+  # naming & imports
+  "N",
+  "I",
+  "ICN",
+  "TID",
+  "SLF",
+
+  # typing
+  "ANN",
+  "TC",
+  "FA",
+  "PYI",
+
+  # modernization & simplification
+  "UP",
+  "FURB",
+  "SIM",
+  "C4",
+  "FLY",
+  "PTH",
+  "RET",
+  "PERF",
+  "YTT",
+  "SLOT",
+  "FBT",
+
+  # structure & complexity
+  "PL",
+  "C90",
+
+  # exceptions, logging, time & async
+  "TRY",
+  "BLE",
+  "RSE",
+  "LOG",
+  "G",
+  "DTZ",
+  "ASYNC",
+
+  # security
+  "S",
+
+  # documentation
+  "D",
+  "DOC102",
+  "DOC201",
+  "DOC202",
+  "DOC402",
+  "DOC403",
+  "DOC501",
+
+  # project maintenance
+  "ERA",
+  "TD",
+  "PGH",
+  "T10",
+  "T20",
+  "EXE",
+
+  # miscellaneous style rules
+  "COM",
+  "ISC",
+  "INT",
+
+  # testing
+  "PT",
+
+  # third-party libraries
+  "NPY",
+  "PD",
+  "FAST",
+  "DJ",
+  "AIR",
+]
+
+ignore = [
+  # conflicts with the formatter
+  "W191",
+  "E111",
+  "E114",
+  "E117",
+  "D206",
+  "D300",
+  "COM812",
+  "COM819",
+
+  # do not require docstrings
+  "D1",
+
+  # do not require Western punctuation
+  "D415",
+
+  # allow unquoted types in `cast()`
+  "TC006",
+
+  # avoid overengineering exception handling
+  "TRY003",
+  "TRY301",
+
+  # do not limit the number of return statements
+  "PLR0911",
+
+  # allow non-cryptographic random numbers and regular subprocess calls
+  "S311",
+  "S603",
+
+  # allow timeout parameters in async functions
+  "ASYNC109",
+]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "PLR2004"]
