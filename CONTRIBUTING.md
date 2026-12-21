@@ -1,195 +1,235 @@
-# 贡献指南
+# Contributing to Colbound
 
-本指南适用于向本项目提交代码和文档的所有贡献者（包括人类开发者和自动化 Agent）。
+These guidelines apply to everyone who contributes code or documentation, including automated agents.
 
-## 编码
+## Coding guidelines
 
-### 代码质量
+### Formatting and linting
 
-项目使用 Ruff 进行代码格式化与 Lint 检查，规则配置见 `ruff.toml`.
-Lint 启用预览模式，并通过 `explicit-preview-rules` 按完整规则编号选择预览规则；格式化使用稳定模式。
-预览模式也可能改变已有 Lint 规则的行为，升级 Ruff 时需审阅诊断变化。
-每次提交前请运行完整检查：
+Colbound uses Ruff for Python formatting and linting. See `ruff.toml` for the configuration.
+The linter runs in preview mode, with `explicit-preview-rules` enabled to select preview rules by their full codes.
+The formatter runs in stable mode. Preview mode can also change how existing lint rules behave,
+so review any changes in diagnostics when upgrading Ruff.
+
+Run both checks on the entire project before each commit.
 
 ```sh
 uv run ruff format --check
 uv run ruff check
 ```
 
-诊断指出的问题应优先从代码层面修复。若确实需要保留特定写法，可在最小必要范围内使用抑制，并说明原因：
+Fix the code whenever possible. If you need to keep a specific construct, limit the suppression to the
+narrowest possible scope and explain why.
 
 ```python
-# ruff: ignore[规则编号]  # 原因
+# ruff: ignore[RULE_CODE]  # Reason
 ```
 
-注释放在独立的上一行时，覆盖下一条逻辑行，包括多行语句或函数签名；放在行末时，仅覆盖当前物理行。
-抑制多行 docstring 的诊断时，应将注释放在结束三引号所在行的末尾。
+A standalone comment applies to the next logical line, which can span a multiline statement or function signature.
+An end-of-line comment applies only to that physical line. To suppress a diagnostic for a multiline docstring,
+place the comment after the closing triple quotes on the same line.
 
-请勿通过修改 `ruff.toml` 中的规则配置来规避诊断。
+Do not change the rules in `ruff.toml` to bypass diagnostics.
 
-TOML 文件使用 Tombi 格式化，格式配置见 `tombi.toml`。提交前请执行：
+Tombi formats TOML files according to `tombi.toml`. Check the formatting before committing.
 
 ```sh
 uv run tombi format --check
 ```
 
-可运行 `uv run tombi format` 应用格式化。
+Run `uv run tombi format` to apply formatting changes.
 
-Markdown 文件使用 rumdl 检查，规则配置见 `.rumdl.toml`。提交前请执行：
+Use rumdl to check Markdown files. See `.rumdl.toml` for the rules. Run this check before committing.
 
 ```sh
 uv run rumdl check .
 ```
 
-### 静态类型检查
+### Static type checking
 
-项目使用 ty 进行静态类型检查，检查范围与额外严格规则见 `ty.toml`。提交前需执行全量检查：
+Colbound uses ty for static type checking. See `ty.toml` for the files it checks and the additional strict rules.
+Run the full check before committing.
 
 ```sh
 uv run ty check
 ```
 
-Error 与 Warning 级别的诊断均会使检查失败，应优先通过完善类型注解或调整逻辑解决。
+Both errors and warnings cause the check to fail. Try to resolve them by improving type annotations or
+adjusting the logic.
 
-ty 尚未提供与 Pyright strict 完全等价的检查，不能保证所有推断为 `Unknown` 的局部变量都会产生诊断。
-遇到第三方类型无法解析时，应先检查工具版本与 Python 环境，并核实依赖提供的类型信息。
+The checks in ty differ from those in Pyright's strict mode. Some local variables whose inferred type is
+`Unknown` may go unreported. If ty cannot resolve a third-party type, first check the tool versions,
+the Python environment, and the type information the dependency provides.
 
-对于难以从项目内部解决的告警（例如第三方依赖缺少类型存根），可在对应位置添加说明性抑制。
+If a warning is difficult to resolve within the project, such as when a dependency lacks type stubs,
+suppress it at the affected line and explain why.
 
 ```python
-# ty: ignore[规则名称]  # 原因
+# ty: ignore[rule-name]  # Reason
 ```
 
-同样，请勿通过修改 `ty.toml` 中的规则配置来规避诊断。
+Do not change the rules in `ty.toml` to bypass diagnostics.
 
-### 其他编码规范
+### Additional conventions
 
-除工具检查外，编写代码时还需遵守以下约定：
+- For applications deployed as services, follow the Twelve-Factor App principles where applicable.
+- Use a cryptographically secure random number generator for security-sensitive operations.
+- Never hardcode secrets, credentials, or other sensitive information.
+- Validate externally supplied arguments before invoking another program.
+- Use `Any`, `cast()`, and similar typing constructs with care. Never use them to bypass type checks.
+- Document every function and tool available to agents with a clear docstring that explains its purpose,
+  parameters, return values, and limitations.
+- Follow the Google Python Style Guide for docstrings.
 
-- 对作为服务部署的应用，按适用性遵循 12-Factor 原则；
-- 生成安全相关的随机数时，使用密码学安全的随机数生成器；
-- 禁止在代码中硬编码密钥、凭据等敏感信息；
-- 调用外部程序前，验证来自外部的输入参数；
-- 审慎使用 `Any`、`cast()` 等类型转换机制，不将其作为绕过类型检查的手段；
-- 暴露给 Agent 调用的函数与工具须附带清晰的 docstring，说明用途、参数、返回值及使用限制；
-- Docstring 遵循 Google Style.
+Existing docstrings must pass `DOC102`, `DOC201`, `DOC202`, `DOC402`, `DOC403`, and `DOC501`.
+Keep descriptions of parameters, return values, yielded values, and explicitly raised exceptions in sync
+with the implementation. The current configuration does not require every function to have a docstring.
+`DOC502` is disabled so you can document exceptions that propagate from other functions.
 
-已有 docstring 还需通过 `DOC102`、`DOC201`、`DOC202`、`DOC402`、`DOC403`、`DOC501` 检查，
-确保参数、返回值、生成器产出和显式抛出的异常与说明一致。当前配置不统一要求所有函数都编写 docstring。
-`DOC502` 未启用，以允许说明由被调用函数传播出的异常。
+## Testing
 
-## 软件测试
-
-提交前请运行完整测试套件：
+Run the full test suite before committing.
 
 ```sh
 uv run pytest
 ```
 
-### 测试编写原则
+### Writing tests
 
-测试应围绕可观察的外部行为展开，避免过度耦合的内部实现细节。
+Test observable behavior. Avoid coupling tests to implementation details.
 
-选择依赖实现时，建议按照以下优先级取舍：
+When a test needs a dependency, use the first viable option below.
 
-1. 真实实现；
-2. 具备实际行为的轻量替代实现（fake）；
-3. 模拟对象（mock）.
+1. The real implementation.
+2. A lightweight, functional substitute (a fake).
+3. A mock.
 
-能够使用真实实现或 fake 完成验证时，避免使用 mock，尤其不要 mock 内部细节或不受项目控制的第三方类型；
-仅在真实实现与 fake 难以覆盖，或需要模拟特定异常场景时使用 mock.
+Use a mock only when a real implementation or a fake makes the case difficult to cover, or when you need to
+simulate a specific failure. In particular, avoid mocking internal details or third-party types that the project
+does not control.
 
-修复缺陷时，应当补充对应的回归测试，确保修复前失败、修复后通过。
+When fixing a bug, add a regression test that fails before the fix and passes afterward.
 
-测试应保持独立与可复现，不依赖执行顺序或本机环境中的隐式状态。遇到失败应排查根因，不通过盲目重试、放宽断言或跳过测试的方式掩盖问题。
+Keep tests independent and reproducible. Avoid relying on execution order or implicit state on the local machine.
+Investigate the cause of failures. Do not mask them by retrying blindly, weakening assertions, or skipping tests.
 
-不应仅对稳定的外部库的行为进行无意义的测试。
+Avoid tests that merely confirm the established behavior of an external library.
 
-对于具有明确不变量或组合空间较大的逻辑，使用 Hypothesis 编写属性测试。
+Use Hypothesis for property-based tests when the logic has clear invariants or many combinations of inputs.
 
-测试过程中不得访问未经授权的生产环境、生产数据或外部服务。
+Do not access production environments, production data, or external services during tests without authorization.
 
-### 代码覆盖率
+### Code coverage
 
-可使用 `pytest-cov` 查看覆盖率情况：
+You can measure coverage with `pytest-cov`.
 
 ```sh
 uv run pytest --cov
 ```
 
-覆盖率用于辅助评估测试充分性，而非唯一目标。一般而言，75% 至 90% 可作为健康参考区间；
-若覆盖率低于 60% 或出现明显下滑，应检视未覆盖代码是否存在关键测试遗漏。
+Coverage is one way to assess test quality. A range of 75% to 90% is generally healthy.
+If coverage falls below 60% or drops significantly, review the uncovered code for gaps in critical tests.
 
-测试应优先覆盖核心业务逻辑、边界条件、异常处理与安全相关路径。
-不应为拉高覆盖率编写低质量测试，不应通过不当 mock 或排除代码人为提高覆盖率。
+Prioritize core logic, edge cases, error handling, and security-sensitive paths.
+Do not inflate coverage with low-quality tests, inappropriate mocks, or code exclusions.
 
-CI 会将覆盖率报告显示在 GitHub Actions 运行页面的摘要（Summary）中，测试日志中仍保留覆盖率明细。
-不设置统一的强制阈值。
+CI displays a coverage report in the GitHub Actions run summary and includes the details in the test logs.
+The project does not enforce a single coverage threshold.
 
-## 版本控制
+## Version control
 
-### 提交规范
+### Commits
 
-每次提交应聚焦于单一、完整的逻辑变更，保证意图清晰、便于审查与回溯。
+Keep each commit focused on one complete logical change so reviewers can understand its purpose
+and trace it later.
 
-无关改动应拆分为独立提交；同一逻辑变更涉及的实现、测试与文档调整应一并提交。
-每次提交都应保证可构建、可运行，并通过质量检查，避免因拆分提交引入中间损坏状态。
+Separate unrelated changes into different commits. Include the implementation, tests, and documentation for
+a single change in the same commit. The project must build, run, and pass quality checks at every commit.
 
-提交信息采用 Coventional Commits 规范：
+Follow Conventional Commits when writing commit messages.
 
-- 使用 feat、fix、docs、refactor、test、chore、ci 作为提交类型；
-- 使用祈使句描述变更；
-- 按需填写 scope；
-- 当变更动机不直观时，在正文中说明原因；
-- 存在关联工单时，在 Footer 中注明。
+- Use `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, or `ci` as the commit type.
+- Write the description in the imperative mood.
+- Include a scope when useful.
+- Explain the motivation in the body if it is not obvious.
+- Reference any related issue in the footer.
 
-### 合并请求
+### Changelog and version updates
 
-合并前可按提交规范整理开发分支历史；未经作者同意，不应改写他人的提交历史。
+Write [changelog](CHANGELOG.md) entries in American English using the
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
-执行强制推送时使用 `--force-with-lease`，建议配合 `--force-if-includes` 以降低覆盖远端更新的风险。
+Document notable changes under `Unreleased` in the commit that introduces them. Explain how each change affects
+users and include migration instructions for breaking changes. Skip internal refactoring that leaves
+user-visible behavior unchanged.
 
-## 安全
+Group related entries under `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, or `Security`.
+Omit empty categories. Keep `Unreleased` at the top without a date, followed by versions in reverse chronological order.
 
-### 漏洞报告
+Use a separate `chore: bump version to <version>` commit for each milestone or release.
 
-安全漏洞的披露与报告方式请查阅[安全策略](SECURITY.md).
+1. Update the project version in `pyproject.toml` and `uv.lock`.
+2. Move the entries from `Unreleased` into a new section immediately below it. Leave the `Unreleased` heading
+   in place for the next changes.
+3. Format the heading as `## <version> - YYYY-MM-DD`. For `.dev` versions, use the date the team completed and
+   verified the milestone. When reconstructing past milestones, use the original development records to determine
+   that date. For public releases, use the release date.
 
-### 依赖安全
+Use plain version headings until stable Git tags are available. Then link each version to the comparison
+with the preceding tag and `Unreleased` to the changes since the latest tag.
 
-依赖发生变更后，应执行依赖安全审计：
+### Pull requests
+
+You may organize the history of a development branch before merging it. Follow the commit guidelines above.
+Get the author's consent before rewriting someone else's commits.
+
+When force-pushing, use `--force-with-lease`. Consider adding `--force-if-includes` to reduce the risk
+of overwriting remote changes.
+
+## Security
+
+### Reporting vulnerabilities
+
+Follow the [security policy](SECURITY.md) for reporting and disclosing vulnerabilities.
+
+### Dependency security
+
+Audit dependencies after changing them.
 
 ```sh
 uv audit --locked
 ```
 
-发现已知漏洞时，优先升级或替换依赖；
-对于暂无可用修复的漏洞，可经风险评估后在 `pyproject.toml` 的 `tool.uv.audit.ignore-until-fixed` 中配置临时豁免。
+When you find a known vulnerability, first try upgrading or replacing the affected dependency.
+If no fix is available, you may grant a temporary exception after assessing the risk.
+Record the exception under `tool.uv.audit.ignore-until-fixed` in `pyproject.toml`.
 
-GitHub Actions 工作流见 [CI 配置](.github/workflows/ci.yaml)，在 `push` 与 `pull_request` 事件触发时执行依赖安全审计。
+The [GitHub Actions workflow](.github/workflows/ci.yaml) audits dependencies on `push` and `pull_request` events.
 
-### 许可证合规
+### License compliance
 
-项目通过 `license-audit` 检查许可证合规性。依赖变更后，同步环境并执行检查：
+Colbound uses `license-audit` to check license compliance. After changing dependencies, sync the environment
+and run the check.
 
 ```sh
 uv sync --locked
 uv run license-audit check
 ```
 
-当前配置默认仅允许宽松许可证。
+The default policy allows only permissive licenses.
 
-若依赖许可证未能识别或识别有误，可在 `pyproject.toml` 的 `tool.license-audit.overrides` 中配置覆盖；
-对于经评估允许使用的 Copyleft 依赖，可在 `pyproject.toml` 的 `tool.license-audit.ignored-packages` 中列出并说明原因。
+If the tool cannot identify a dependency's license or identifies it incorrectly, specify the correct license under
+`tool.license-audit.overrides` in `pyproject.toml`. For copyleft dependencies approved after review, list each
+one under `tool.license-audit.ignored-packages` in the same file and explain the exception.
 
-## 参考资料
+## Further reading
 
-以下资料供进一步查阅，不作为额外强制规范。
+These resources are optional and impose no additional requirements.
 
 - [The Twelve-Factor App](https://12factor.net)
 - [Google Testing Blog - Don't Overuse Mocks](https://testing.googleblog.com/2013/05/testing-on-toilet-dont-overuse-mocks.html)
 - [Google Testing Blog - Don't Mock Types You Don't Own](https://testing.googleblog.com/2020/07/testing-on-toilet-dont-mock-types-you.html)
 - [Google Testing Blog - Increase Test Fidelity By Avoiding Mocks](https://testing.googleblog.com/2024/02/increase-test-fidelity-by-avoiding-mocks.html)
 - [Google Testing Blog - Code Coverage Best Practices](https://testing.googleblog.com/2020/08/code-coverage-best-practices.html)
-- [Linux Kernel - Submitting patches: Seperate your changes](https://docs.kernel.org/next/process/submitting-patches.html#separate-your-changes)
+- [Linux Kernel - Separate your changes](https://docs.kernel.org/next/process/submitting-patches.html#separate-your-changes)
 - [Google Engineering Practices - Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)

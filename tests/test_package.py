@@ -21,6 +21,21 @@ def test_installed_query_types() -> None:
     assert average["average"].to_list() == [1.5]
 
 
+@cb.generate
+class Sale(cb.Schema):
+    amount = cb.column(pl.Int64)
+
+
+def test_installed_model_types() -> None:
+    df = Sale.DataFrame({"amount": [120, 40]})
+    assert_type(df[Sale.amount], cb.Series[int])
+    taxed = df.filter(Sale.amount > 50).with_columns((Sale.amount * 0.1).alias("tax"))
+    assert_type(taxed[Sale.amount], cb.Series[int])
+    assert_type(taxed["tax"], cb.Series[float])
+    assert taxed["tax"].to_list() == [12.0]
+
+
 if __name__ == "__main__":
     test_package_declares_inline_types()
     test_installed_query_types()
+    test_installed_model_types()

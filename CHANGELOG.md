@@ -1,0 +1,21 @@
+# Changelog
+
+This file tracks notable changes to Colbound using the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+Dates for `.dev` versions indicate when each milestone was completed and verified.
+Public releases use their release dates.
+
+## Unreleased
+
+### Added
+
+- Declare a model with `cb.Schema`, build a frame from a mapping, or validate an existing Polars DataFrame.
+- Use `@cb.generate` and `colbound.stubgen` to generate type stubs for code that imports the model.
+
+## 0.1.0.dev0 - 2026-12-21
+
+### Added
+
+- Declare typed columns with `cb.column()` and validate an existing Polars DataFrame with `cb.from_polars()`.
+- Filter rows, select columns, and add computed columns with inferred result types.
+- Name expressions with `.alias()` or bind them to declared columns with `.to()`.
+  The original `Named.ref` API let you read a saved value without recomputing it.

@@ -1,25 +1,28 @@
-# Agent 开发指南
+# Guide for coding agents
 
-所有参与本项目开发的自动化 Agent 均需遵循此指南。
+All automated agents working on this project must follow this guide.
 
-## 工作原则
+## Working on the project
 
-- 开发工作遵循[贡献指南](CONTRIBUTING.md)和[安全策略](SECURITY.md)；
-- 将修改限制在当前任务的必要范围内，避免无关重构、过度设计以及不必要的依赖引入；
-- 尊重已有的设计决策及代码风格，不擅自撤销与当前任务无关的修改；
-- 优先依据项目自身的代码、配置及文档开展工作。外部资料按需查阅，不必主动获取所有引用内容。
+- Follow the [contributing guidelines](CONTRIBUTING.md) and the [security policy](SECURITY.md).
+- Limit changes to the task at hand. Avoid unrelated refactoring, overengineering, and unnecessary dependencies.
+- Respect existing design decisions and coding conventions. Leave unrelated changes intact.
+- Start with the project's code, configuration, and documentation. Consult external sources as needed.
+  You do not need to follow every reference.
 
-## 授权边界
+## Actions that require authorization
 
-未经用户明确授权，不得：
+Obtain explicit authorization from the user before taking any of the following actions.
 
-- 修改工程质量、安全审计及许可证合规策略，或新增相关例外豁免；
-- 执行可能造成数据丢失或不可逆影响的操作；
-- 创建提交、推送变更、重写远程提交历史或合并请求；
-- 向外部服务传输非公开代码、私密数据、访问凭据及其他敏感信息。
+- Change project quality standards, security audit policies, or license compliance policies, or add exceptions to them.
+- Perform an operation that could cause data loss or have irreversible effects.
+- Create commits, push changes, rewrite remote commit history, or merge pull requests.
+- Send nonpublic code, private data, credentials, or other sensitive information to external services.
 
-## 验证与报告
+## Verification and reporting
 
-根据变更内容执行必要的检查与测试，并遵循[贡献指南](CONTRIBUTING.md)中的提交前检查要求。
+Run the checks and tests appropriate for the changes. Follow the pre-commit requirements in the
+[contributing guidelines](CONTRIBUTING.md).
 
-不得伪造检查结果，不得隐瞒失败、未执行的检查及已知风险。因环境、权限或其他限制无法完成验证时，应当如实说明。
+Never fabricate results. Report failed checks, checks you did not run, and known risks.
+If the environment, permissions, or other constraints prevent verification, explain what you could not verify and why.
