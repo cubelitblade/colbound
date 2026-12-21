@@ -155,6 +155,19 @@ assert_type(taxed["tax"], cb.Series[float])
 only = df.select(Sale.amount)
 mixed = df.select(Sale.amount, (Sale.quantity * 2).alias("boxes"))
 assert_type(mixed["boxes"], cb.Series[int])
+tax = (Sale.amount * 0.1).alias("tax")
+boxes = (Sale.quantity * 2).alias("boxes")
+fee = (Sale.amount * 0.5).alias("fee")
+total = (Sale.amount * 2).alias("total")
+pair = df.with_columns(tax, boxes)
+four = pair.with_columns(fee, total)
+batch = df.select(tax, boxes, fee, total)
+assert_type(four["tax"], cb.Series[float])
+assert_type(four.col("total"), cb.Expr[int])
+assert_type(batch["boxes"], cb.Series[int])
+assert_type(batch.col("fee"), cb.Expr[float])
+assert four.filter(lambda c: c["boxes"] > 0)["total"].to_list() == [240]
+assert batch.raw.row(0) == (12.0, 4, 60.0, 240)
 assert taxed["tax"].to_list() == [12.0]
 """
 
@@ -175,6 +188,12 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
     invalid = [
         "df[Other.amount]",
         "df.select(Other.amount)",
+        "df.with_columns(tax, Other.amount)",
+        "df.select(tax, Other.amount, boxes)",
+        "df.with_columns(tax, boxes, 12)",
+        'pair["fee"]',
+        'four.col("missing")',
+        "batch[Sale.amount]",
         'df.col("tax")',
         'only["quantity"]',
         'only["typo"]',
@@ -187,6 +206,46 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
     assert model.read_text(encoding="utf-8") == DESCRIPTORS
     subprocess.run([sys.executable, query], check=True)
     _check_types(query, BASIC + ENHANCED, invalid)
+
+
+def test_wide_projection_and_chained_lookups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("models.py").write_text(DESCRIPTORS, encoding="utf-8")
+    # A union of 65 distinct output types can widen to Any in Pyright.
+    outputs = ", ".join(f'(Sale.amount * {2 if i % 2 == 0 else 0.5}).alias("n{i}")' for i in range(100))
+    valid = (
+        BASIC
+        + f"""
+wide = taxed.with_columns({outputs})
+assert_type(wide["n0"], cb.Series[int])
+assert_type(wide.col("n49"), cb.Expr[float])
+assert_type(wide["n99"], cb.Series[float])
+assert_type(wide[Sale.amount], cb.Series[int])
+filtered = wide.filter(lambda c: c["n99"] > 0)
+assert_type(filtered["tax"], cb.Series[float])
+derived = filtered.with_columns((filtered.col("n0") * 2).alias("double"))
+assert_type(derived["double"], cb.Series[int])
+assert derived["double"].to_list() == [480]
+projected = df.select({outputs})
+assert_type(projected["n98"], cb.Series[int])
+assert_type(projected.col("n99"), cb.Expr[float])
+assert projected["n99"].to_list() == [60.0]
+"""
+    )
+    invalid = [
+        'wide["n100"]',
+        'wide.col("double")',
+        'wide.filter(lambda c: c["typo"] > 0)',
+        "derived[Other.amount]",
+        "projected[Sale.amount]",
+        'projected.col("amount")',
+    ]
+    query = Path("query.py")
+    query.write_text(valid, encoding="utf-8")
+    subprocess.run([sys.executable, query], check=True)
+    _check_types(query, valid, invalid)
+    generate("models")
+    _check_types(query, valid + ENHANCED, invalid)
 
 
 @pytest.mark.parametrize(

@@ -16,20 +16,9 @@ if TYPE_CHECKING:
 
     from .expressions import Field
 
-# Same order as the type parameters of Frame.
-_GROUPS = ("str", "int", "float", "float | None", "str | None", "int | None", "bool", "bool | None")
-
 
 def _value(field: Field) -> str:
     return field.value_type.__name__ + (" | None" if field.nullable else "")
-
-
-def _names(fields: tuple[Field, ...]) -> str:
-    groups = []
-    for kind in _GROUPS:
-        names = [repr(field.name) for field in fields if _value(field) == kind]
-        groups.append(f"_t.Literal[{', '.join(names)}]" if names else "_t.Never")
-    return ",\n        ".join(groups)
 
 
 def _inputs(name: str, fields: tuple[Field, ...]) -> list[str]:
@@ -58,8 +47,8 @@ def _model(name: str, model: type[Schema] | Schema) -> list[str]:
         *([] if descriptors else [*_inputs(inputs, fields), ""]),
         f"class _{name}Factory(_t.Protocol):",
         f"    def __call__(self, data: _PolarsFrame | {inputs}) -> _cb.Frame[",
-        f"        {_names(fields)},",
         f"        {owner},",
+        *[f"        _FieldType[_t.Literal[{f.name!r}], {_value(f)}]," for f in fields],
         "    ]: ...",
         "",
         f"class {'_' if mapping else ''}{name}:",
@@ -119,6 +108,7 @@ def _render(module: Mapping[str, object], tree: ast.Module) -> str:
         "",
         "import colbound as _cb",
         "from colbound.expressions import BoundColumn as _BoundColumn",
+        "from colbound.frame import FieldType as _FieldType",
     ]
     return "\n".join([*header, *models, ""])
 

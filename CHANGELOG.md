@@ -10,6 +10,8 @@ Public releases use their release dates.
 
 - Declare a model with `cb.Schema`, build a frame from a mapping, or validate an existing Polars DataFrame.
 - Use `@cb.generate` and `colbound.stubgen` to generate type stubs for code that imports the model.
+- Filtering and adding columns preserve the input model. After a projection, Colbound infers the result type
+  from the selected fields.
 
 ## 0.1.0.dev0 - 2026-12-21
 

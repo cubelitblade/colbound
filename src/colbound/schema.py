@@ -59,9 +59,7 @@ def _field(name: str, annotation: object) -> Field:
 class _Constructor[Owner]:
     fields: tuple[Field, ...]
 
-    def __call__(
-        self, data: pl.DataFrame | Mapping[str, Sequence[object]]
-    ) -> Frame[Never, Never, Never, Never, Never, Never, Never, Never, Owner]:
+    def __call__(self, data: pl.DataFrame | Mapping[str, Sequence[object]]) -> Frame[Owner]:
         if isinstance(data, pl.DataFrame):
             raw = data
         else:
@@ -69,7 +67,7 @@ class _Constructor[Owner]:
             if data.keys() != schema.keys():
                 raise ValueError("Expected exactly the declared column names")
             raw = pl.DataFrame(data, schema=schema)
-        return Frame(raw, Columns(self.fields))
+        return Frame[Owner](raw, Columns(self.fields))
 
 
 def _fields(declarations: Mapping[str, object]) -> tuple[Field, ...]:

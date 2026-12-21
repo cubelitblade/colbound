@@ -1,9 +1,10 @@
 from importlib.resources import files
-from typing import assert_type
+from typing import Literal, assert_type
 
 import polars as pl
 
 import colbound as cb
+from colbound.frame import FieldType
 
 
 def test_package_declares_inline_types() -> None:
@@ -28,14 +29,46 @@ class Sale(cb.Schema):
 
 def test_installed_model_types() -> None:
     df = Sale.DataFrame({"amount": [120, 40]})
+    assert_type(df, cb.Frame[Sale])
     assert_type(df[Sale.amount], cb.Series[int])
-    taxed = df.filter(Sale.amount > 50).with_columns((Sale.amount * 0.1).alias("tax"))
+    filtered = df.filter(Sale.amount > 50)
+    assert_type(filtered, cb.Frame[Sale])
+    taxed = filtered.with_columns((Sale.amount * 0.1).alias("tax"))
+    assert_type(taxed, cb.Frame[Sale, FieldType[Literal["tax"], float]])
     assert_type(taxed[Sale.amount], cb.Series[int])
     assert_type(taxed["tax"], cb.Series[float])
     assert taxed["tax"].to_list() == [12.0]
+
+
+type Tax = FieldType[Literal["tax"], float]
+type Twice = FieldType[Literal["twice"], int]
+type Fee = FieldType[Literal["fee"], float]
+
+
+def test_small_projections_preserve_name_value_pairs() -> None:
+    df = Sale.DataFrame({"amount": [120]})
+    tax = (Sale.amount * 0.1).alias("tax")
+    twice = (Sale.amount * 2).alias("twice")
+    fee = (Sale.amount * 0.5).alias("fee")
+    pair = df.with_columns(tax, twice)
+    assert_type(pair, cb.Frame[Sale, Tax, Twice])
+    triple = df.with_columns(tax, twice, fee)
+    assert_type(triple, cb.Frame[Sale, Tax, Twice, Fee])
+    assert_type(triple[Sale.amount], cb.Series[int])
+    assert_type(triple["tax"], cb.Series[float])
+    assert_type(triple.col("twice"), cb.Expr[int])
+    assert_type(triple["fee"], cb.Series[float])
+    projected = pair.select(tax.ref, twice.ref, fee)
+    assert_type(projected, cb.Frame[None, Tax, Twice, Fee])
+    reversed_pair = projected.select(twice.ref, tax.ref)
+    assert_type(reversed_pair, cb.Frame[None, Twice, Tax])
+    assert reversed_pair.raw.row(0) == (240, 12.0)
+    assert_type(cb.from_polars(projected.raw, tax.ref, twice.ref, fee.ref), cb.Frame[None, Tax, Twice, Fee])
+    assert_type(cb.from_polars(reversed_pair.raw, twice.ref, tax.ref), cb.Frame[None, Twice, Tax])
 
 
 if __name__ == "__main__":
     test_package_declares_inline_types()
     test_installed_query_types()
     test_installed_model_types()
+    test_small_projections_preserve_name_value_pairs()
