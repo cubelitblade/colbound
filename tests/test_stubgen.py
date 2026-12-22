@@ -23,6 +23,13 @@ class Sale(cb.Schema):
 class Store(cb.Schema):
     shop = pl.String
 
+@cb.generate
+class Stock(cb.Schema):
+    units: int
+    reserved: int | None
+    available: bool
+    pending: bool | None
+
 Rates = cb.generate(cb.Schema({"tax rate": pl.Float32, "code": str | None}))
 """
 
@@ -31,7 +38,7 @@ from typing import assert_type
 
 import colbound as cb
 import polars as pl
-from models import Rates, Sale, Store
+from models import Rates, Sale, Stock, Store
 
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
 assert_type(df.col("units"), cb.Expr[int])
@@ -57,6 +64,16 @@ native = Sale.DataFrame(df.raw.cast({"units": pl.Int32}))
 doubled = native.select((Sale.units * 2).alias("double"))
 assert doubled.raw.dtypes == [pl.Int32]
 assert doubled["double"].to_list() == [4]
+stock = Stock.DataFrame({"units": [2], "reserved": [None], "available": [True], "pending": [None]})
+assert_type(Stock.units + Stock.reserved, cb.Expr[int | None])
+flags = stock.select(Stock.available, Stock.pending)
+assert_type(flags.col("available"), cb.Expr[bool])
+assert_type(flags["pending"], cb.Series[bool | None])
+mixed = stock.select(Stock.units, Stock.reserved, Stock.available, Stock.pending)
+assert_type(mixed["units"], cb.Series[int])
+assert_type(mixed.col("reserved"), cb.Expr[int | None])
+assert_type(mixed["available"], cb.Series[bool])
+assert_type(mixed.col("pending"), cb.Expr[bool | None])
 """
 
 RUNTIME_ONLY = """
@@ -88,6 +105,9 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         'Store.DataFrame({"shop": [1]})',
         "Store.DataFrame({})",
         'Rates["missing"]',
+        'integer: cb.Expr[int] = stock.col("available")',
+        'real: cb.Expr[float] = stock.col("units")',
+        'optional: cb.Expr[int | None] = stock.col("units")',
     ]
     _check_types(query, QUERY, errors)
 

@@ -1,7 +1,7 @@
 """Scalar expressions and named outputs for eager queries."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, LiteralString, Never, overload
+from typing import TYPE_CHECKING, Generic, LiteralString, Never, TypeVar, overload
 
 import polars as pl
 
@@ -46,13 +46,18 @@ class Plan:
     nullable: bool = False
 
 
+# Arithmetic overloads and frame lookup must distinguish bool, int, float
+# and their nullable variants even when no method takes a value directly.
+_Value = TypeVar("_Value", infer_variance=False)
+
+
 @dataclass(frozen=True)
-class Expr[Value]:
+class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer variance from methods.
     """Describe a computation without executing it."""
 
     plan: Plan
 
-    def eq(self, value: Value) -> Expr[bool]:
+    def eq(self, value: _Value) -> Expr[bool]:
         return Expr(Plan(self.plan.raw.eq_missing(pl.lit(value)), self.plan.inputs, bool))
 
     def __gt__(self: Expr[int] | Expr[float], threshold: float) -> Expr[bool]:
@@ -187,7 +192,7 @@ class Expr[Value]:
     def __rtruediv__(self, other: float) -> Expr[float] | Expr[float | None]:
         return Expr(self._arithmetic(self.plan.raw.__rtruediv__, other, division=True))
 
-    def to[Name: str](self, target: Column[Name, Value] | BoundColumn[object, Value, Name]) -> Named[Name, Value]:
+    def to[Name: str](self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]) -> Named[Name, _Value]:
         field, _ = target.project()
         if field.value_type is not self.plan.value_type or field.nullable != self.plan.nullable:
             raise TypeError(f"Incompatible output: {field.name}")
@@ -201,7 +206,7 @@ class Expr[Value]:
         """
         return Expr(Plan(self.plan.raw.mean(), self.plan.inputs, float, nullable=True))
 
-    def alias[Name: LiteralString](self, name: Name) -> Named[Name, Value]:
+    def alias[Name: LiteralString](self, name: Name) -> Named[Name, _Value]:
         """Name the computation.
 
         Returns:

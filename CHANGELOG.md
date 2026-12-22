@@ -10,6 +10,10 @@ Public releases use their release dates.
 
 - Added more arithmetic operators.
 
+### Fixed
+
+- Fixed type inference to distinguish Booleans, integers, and their nullable variants.
+
 ## 0.1.0.dev1 - 2026-12-22
 
 ### Added
