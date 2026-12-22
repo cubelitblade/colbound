@@ -38,6 +38,26 @@ You can also use `Sale.DataFrame(raw)` to validate an existing Polars DataFrame.
 The column names, order, and Polars data types must match the declaration exactly.
 Validation leaves the data unchanged.
 
+## Combine filter conditions
+
+Use `&` to require both conditions, `|` to require either or both, and `~` or `.not_()` to negate a condition.
+Enclose each comparison in parentheses.
+
+```python
+large = (Sale.quantity > 1) & (Sale.amount >= 100)
+selected = df.filter(large | (Sale.shop == "B"))
+others = df.filter(~large)
+flags = df.select(large.alias("large"), (Sale.amount > Sale.amount.mean()).alias("above_average"))
+matches = flags.filter(lambda c: c["large"] & c["above_average"])
+```
+
+Boolean columns can contain nulls. Polars uses three-valued logic. False AND null is false, true OR null is true,
+and negating null yields null. `filter()` keeps only rows where the condition is true.
+Python's `and`, `or`, and `not` try to evaluate the truth of the entire expression and raise an exception.
+
+Boolean constants can appear on either side of a binary operator. If a Python variable has type `bool | None`,
+handle the `None` case first.
+
 ## Optional column name inference
 
 Run these commands from the project root. The generator searches recursively for marked models and writes
@@ -130,5 +150,8 @@ continue to accept ordinary mappings.
 - Type checkers can catch direct reads or selections of fields from unrelated models.
   Colbound also checks field origins at runtime when evaluating expressions.
 - `with_columns()` currently only adds columns. Use native Polars to replace an existing column.
+- If a Python conditional expression chooses between nullable and non-nullable Boolean expressions,
+  ty and Pyright may infer the wrong column type after projection. Perform the projection and read the result
+  in each branch separately, keeping the conditional outside `select()` or `with_columns()`.
 - mypy has limited support for alias inference and projections with several columns of the same type.
   It may miss invalid column names.

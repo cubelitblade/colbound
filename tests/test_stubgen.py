@@ -30,6 +30,11 @@ class Stock(cb.Schema):
     available: bool
     pending: bool | None
 
+@cb.generate
+class Flags(cb.Schema):
+    left: bool | None
+    right: bool | None
+
 Rates = cb.generate(cb.Schema({"tax rate": pl.Float32, "code": str | None}))
 """
 
@@ -38,7 +43,7 @@ from typing import assert_type
 
 import colbound as cb
 import polars as pl
-from models import Rates, Sale, Stock, Store
+from models import Flags, Rates, Sale, Stock, Store
 
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
 assert_type(df.col("units"), cb.Expr[int])
@@ -95,6 +100,24 @@ comparison = stock.select(
 assert_type(comparison["equal"], cb.Series[bool | None])
 assert_type(comparison["same"], cb.Series[bool])
 assert comparison.raw.row(0) == (None, True, True)
+flags_df = Flags.DataFrame({
+    "left": [True, True, True, False, False, False, None, None, None],
+    "right": [True, False, None] * 3,
+})
+left, right = Flags.left, Flags.right
+both = left & right
+either = left | right
+assert_type(both, cb.Expr[bool | None])
+assert_type(either, cb.Expr[bool | None])
+assert_type(left.not_(), cb.Expr[bool | None])
+logic = flags_df.select(both.alias("both"), either.alias("either"), (~left).alias("negated"))
+assert_type(logic["both"], cb.Series[bool | None])
+assert logic["both"].to_list() == [True, False, None, False, False, False, None, False, None]
+assert logic["either"].to_list() == [True, True, True, True, False, None, True, None, None]
+assert logic["negated"].to_list() == [False, False, False, True, True, True, None, None, None]
+assert flags_df.filter(lambda c: c["left"] | c["right"]).raw.height == 5
+assert flags_df.filter(False & left).raw.is_empty()
+assert flags_df.filter(right | True).raw.height == 9
 """
 
 RUNTIME_ONLY = """
@@ -133,6 +156,11 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Sale.shop.ne_missing(Sale.units)",
         "Sale.price > Sale.shop",
         "stock.filter(Stock.reserved)",
+        "Stock.available & Stock.units",
+        "Stock.units | Stock.pending",
+        "1 & Sale.enabled",
+        "~Sale.shop",
+        "Flags.left | None",
     ]
     _check_types(query, QUERY, errors)
 

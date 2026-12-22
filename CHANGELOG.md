@@ -8,7 +8,8 @@ Public releases use their release dates.
 
 ### Added
 
-- Added more arithmetic and comparison operators.
+- Added more arithmetic and comparison operators, Boolean operations, and support for nullable filter predicates.
+  Combine conditions with `&`, `|`, and `~`.
 
 ### Changed
 

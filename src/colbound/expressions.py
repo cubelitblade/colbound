@@ -17,6 +17,7 @@ type _NullableComparableNumber = _NullableNumberExpr | Expr[bool | None]
 type _NumberOperand = float | _ComparableNumber | _NullableComparableNumber | None
 type _TextOperand = str | Expr[str] | Expr[str | None] | None
 type _Predicate = Expr[bool] | Expr[bool | None]
+type _BooleanOperand = _Predicate | bool
 
 # Expr is invariant. Keep the constrained parameter alongside the concrete
 # cases so each implementation accepts every overload without widening to Any.
@@ -211,9 +212,59 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
     def is_not_null(self) -> Expr[bool]:
         return Expr(Plan(self.plan.raw.is_not_null(), self.plan.inputs, bool))
 
+    def _logical(self, operation: Callable[[pl.Expr | bool], pl.Expr], other: object) -> Plan:
+        if self.plan.value_type is not bool:
+            raise TypeError("Expected a Boolean expression")
+        inputs = self.plan.inputs
+        if isinstance(other, Expr) and other.plan.value_type is bool:
+            operand = other.plan.raw
+            inputs += other.plan.inputs
+            nullable = other.plan.nullable
+        elif isinstance(other, bool):
+            operand = other
+            nullable = False
+        elif other is None:
+            # Polars accepts null literals at runtime but excludes None from its operator signatures.
+            operand = pl.lit(None, dtype=pl.Boolean)
+            nullable = True
+        else:
+            raise TypeError("Expected a Boolean operand")
+        return Plan(operation(operand), inputs, bool, self.plan.nullable or nullable)
+
+    @overload
+    def __and__(self: Expr[bool], other: bool | Expr[bool]) -> Expr[bool]: ...
+    @overload
+    def __and__(self: Expr[bool], other: Expr[bool | None]) -> Expr[bool | None]: ...
+    @overload
+    def __and__(self: Expr[bool | None], other: _BooleanOperand) -> Expr[bool | None]: ...
+    def __and__(self, other: object) -> _Predicate:
+        return Expr(self._logical(self.plan.raw.__and__, other))
+
+    @overload
+    def __or__(self: Expr[bool], other: bool | Expr[bool]) -> Expr[bool]: ...
+    @overload
+    def __or__(self: Expr[bool], other: Expr[bool | None]) -> Expr[bool | None]: ...
+    @overload
+    def __or__(self: Expr[bool | None], other: _BooleanOperand) -> Expr[bool | None]: ...
+    def __or__(self, other: object) -> _Predicate:
+        return Expr(self._logical(self.plan.raw.__or__, other))
+
+    def __rand__[Boolean: (bool, bool | None)](self: Expr[Boolean], other: bool, /) -> Expr[Boolean]:
+        return Expr(self._logical(self.plan.raw.__rand__, other))
+
+    def __ror__[Boolean: (bool, bool | None)](self: Expr[Boolean], other: bool, /) -> Expr[Boolean]:
+        return Expr(self._logical(self.plan.raw.__ror__, other))
+
+    def __invert__[Boolean: (bool, bool | None)](self: Expr[Boolean]) -> Expr[Boolean]:
+        if self.plan.value_type is not bool:
+            raise TypeError("Expected a Boolean expression")
+        return Expr(Plan(~self.plan.raw, self.plan.inputs, bool, self.plan.nullable))
+
+    not_ = __invert__
+
     def __bool__(self) -> Never:
         raise TypeError(
-            "The truth value of an expression is ambiguous. Do not use Python 'and', 'or' or 'not' on expressions."
+            "The truth value of an expression is ambiguous. Use '&', '|' or '~' with parenthesized comparisons."
         )
 
     def _arithmetic(

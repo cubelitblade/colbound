@@ -50,6 +50,9 @@ def test_installed_predicates() -> None:
     assert_type(flags["match"], cb.Series[bool])
     assert_type(flags.col("above"), cb.Expr[bool | None])
     assert flags.filter(lambda c: c["above"])["match"].to_list() == [False]
+    selected = flags.col("above") & ~flags.col("match")
+    assert_type(selected, cb.Expr[bool | None])
+    assert flags.filter(selected | False)["above"].to_list() == [True]
 
 
 type Tax = FieldType[Literal["tax"], float]
