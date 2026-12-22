@@ -11,6 +11,13 @@ if TYPE_CHECKING:
 type _NumberExpr = Expr[int] | Expr[float]
 type _NullableNumberExpr = Expr[int | None] | Expr[float | None]
 type _NumericExpr = _NumberExpr | _NullableNumberExpr
+# Polars also compares Boolean and numeric operands with one another.
+type _ComparableNumber = _NumberExpr | Expr[bool]
+type _NullableComparableNumber = _NullableNumberExpr | Expr[bool | None]
+type _NumberOperand = float | _ComparableNumber | _NullableComparableNumber | None
+type _TextOperand = str | Expr[str] | Expr[str | None] | None
+type _Predicate = Expr[bool] | Expr[bool | None]
+
 # Expr is invariant. Keep the constrained parameter alongside the concrete
 # cases so each implementation accepts every overload without widening to Any.
 type _ArithmeticExpr[Number: (int, float)] = _NumericExpr | Expr[Number] | Expr[Number | None]
@@ -51,17 +58,158 @@ class Plan:
 _Value = TypeVar("_Value", infer_variance=False)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer variance from methods.
     """Describe a computation without executing it."""
 
     plan: Plan
 
-    def eq(self, value: _Value) -> Expr[bool]:
-        return Expr(Plan(self.plan.raw.eq_missing(pl.lit(value)), self.plan.inputs, bool))
+    # Expression equality cannot resolve dictionary key collisions.
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
-    def __gt__(self: Expr[int] | Expr[float], threshold: float) -> Expr[bool]:
-        return Expr(Plan(self.plan.raw > threshold, self.plan.inputs, bool))
+    def _compare(
+        self,
+        operation: Callable[[pl.Expr | float | str | None], pl.Expr],
+        other: object,
+        *,
+        propagate_nulls: bool = True,
+    ) -> Plan:
+        inputs = self.plan.inputs
+        if isinstance(other, Expr):
+            operand = other.plan.raw
+            inputs += other.plan.inputs
+            nullable = other.plan.nullable
+        elif other is None or isinstance(other, (str, int, float)):
+            # Passing None directly preserves Polars' comparison warning.
+            operand = other
+            nullable = other is None
+        else:
+            raise TypeError("Expected a scalar or a comparable expression")
+        return Plan(operation(operand), inputs, bool, propagate_nulls and (self.plan.nullable or nullable))
+
+    @overload
+    def __eq__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    @overload
+    def __eq__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    @overload
+    def __eq__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    @overload
+    def __eq__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    @overload
+    def __eq__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    @overload
+    def __eq__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    # ty: ignore[incompatible-method-override]  # Polars comparisons build expressions instead of scalar bools.
+    def __eq__(self, other: object) -> _Predicate:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return Expr(self._compare(self.plan.raw.eq, other))
+
+    eq = __eq__
+
+    @overload
+    def __ne__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    @overload
+    def __ne__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    @overload
+    def __ne__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    @overload
+    def __ne__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    @overload
+    def __ne__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    @overload
+    def __ne__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    # ty: ignore[incompatible-method-override]  # Polars comparisons build expressions instead of scalar bools.
+    def __ne__(self, other: object) -> _Predicate:  # pyright: ignore[reportIncompatibleMethodOverride]
+        return Expr(self._compare(self.plan.raw.ne, other))
+
+    ne = __ne__
+
+    @overload
+    def __lt__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    @overload
+    def __lt__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    @overload
+    def __lt__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    @overload
+    def __lt__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    @overload
+    def __lt__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    @overload
+    def __lt__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    def __lt__(self, other: object) -> _Predicate:
+        return Expr(self._compare(self.plan.raw.lt, other))
+
+    lt = __lt__
+
+    @overload
+    def __le__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    @overload
+    def __le__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    @overload
+    def __le__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    @overload
+    def __le__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    @overload
+    def __le__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    @overload
+    def __le__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    def __le__(self, other: object) -> _Predicate:
+        return Expr(self._compare(self.plan.raw.le, other))
+
+    le = __le__
+
+    @overload
+    def __gt__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    @overload
+    def __gt__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    @overload
+    def __gt__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    @overload
+    def __gt__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    @overload
+    def __gt__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    @overload
+    def __gt__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    def __gt__(self, other: object) -> _Predicate:
+        return Expr(self._compare(self.plan.raw.gt, other))
+
+    gt = __gt__
+
+    @overload
+    def __ge__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    @overload
+    def __ge__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    @overload
+    def __ge__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    @overload
+    def __ge__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    @overload
+    def __ge__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    @overload
+    def __ge__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    def __ge__(self, other: object) -> _Predicate:
+        return Expr(self._compare(self.plan.raw.ge, other))
+
+    ge = __ge__
+
+    @overload
+    def eq_missing(self: _ComparableNumber | _NullableComparableNumber, other: _NumberOperand) -> Expr[bool]: ...
+    @overload
+    def eq_missing(self: Expr[str] | Expr[str | None], other: _TextOperand) -> Expr[bool]: ...
+    def eq_missing(self, other: object) -> Expr[bool]:
+        return Expr(self._compare(self.plan.raw.eq_missing, other, propagate_nulls=False))
+
+    @overload
+    def ne_missing(self: _ComparableNumber | _NullableComparableNumber, other: _NumberOperand) -> Expr[bool]: ...
+    @overload
+    def ne_missing(self: Expr[str] | Expr[str | None], other: _TextOperand) -> Expr[bool]: ...
+    def ne_missing(self, other: object) -> Expr[bool]:
+        return Expr(self._compare(self.plan.raw.ne_missing, other, propagate_nulls=False))
+
+    def is_null(self) -> Expr[bool]:
+        return Expr(Plan(self.plan.raw.is_null(), self.plan.inputs, bool))
+
+    def is_not_null(self) -> Expr[bool]:
+        return Expr(Plan(self.plan.raw.is_not_null(), self.plan.inputs, bool))
 
     def __bool__(self) -> Never:
         raise TypeError(

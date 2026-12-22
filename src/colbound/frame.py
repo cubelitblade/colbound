@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 
 from ._lookup import Batch, Columns, FieldType, Series, _Expressions, _Layout, _SeriesLookup
-from .expressions import BoundColumn, Column, Expr, Field, Named, Plan
+from .expressions import BoundColumn, Column, Expr, Field, Named, Plan, _Predicate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -131,7 +131,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ) -> _Expressions[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]:
         return _Expressions(self.columns)
 
-    def filter(self, predicate: Expr[bool] | Callable[[Columns[tuple[None, *Fields]]], Expr[bool]]) -> Self:
+    def filter(self, predicate: _Predicate | Callable[[Columns[tuple[None, *Fields]]], _Predicate]) -> Self:
         expr = predicate if isinstance(predicate, Expr) else predicate(self.columns)
         return type(self)(self.raw.filter(self.columns.resolve(expr.plan)), self.columns)
 

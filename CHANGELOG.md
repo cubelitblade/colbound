@@ -8,7 +8,11 @@ Public releases use their release dates.
 
 ### Added
 
-- Added more arithmetic operators.
+- Added more arithmetic and comparison operators.
+
+### Changed
+
+- `eq()` now propagates nulls. Use `eq_missing()` to keep the previous behavior when comparing nulls.
 
 ### Fixed
 

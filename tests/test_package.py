@@ -40,6 +40,18 @@ def test_installed_model_types() -> None:
     assert taxed["tax"].to_list() == [12.0]
 
 
+def test_installed_predicates() -> None:
+    df = Sale.DataFrame({"amount": [120, 40]})
+    above = Sale.amount > Sale.amount.mean()
+    assert_type(above, cb.Expr[bool | None])
+    assert_type(df.filter(above), cb.Frame[Sale])
+    assert df.filter(above)[Sale.amount].to_list() == [120]
+    flags = df.select((Sale.amount == 40).alias("match"), above.alias("above"))
+    assert_type(flags["match"], cb.Series[bool])
+    assert_type(flags.col("above"), cb.Expr[bool | None])
+    assert flags.filter(lambda c: c["above"])["match"].to_list() == [False]
+
+
 type Tax = FieldType[Literal["tax"], float]
 type Twice = FieldType[Literal["twice"], int]
 type Fee = FieldType[Literal["fee"], float]
@@ -71,4 +83,5 @@ if __name__ == "__main__":
     test_package_declares_inline_types()
     test_installed_query_types()
     test_installed_model_types()
+    test_installed_predicates()
     test_small_projections_preserve_name_value_pairs()

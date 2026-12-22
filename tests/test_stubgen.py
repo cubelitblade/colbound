@@ -74,6 +74,27 @@ assert_type(mixed["units"], cb.Series[int])
 assert_type(mixed.col("reserved"), cb.Expr[int | None])
 assert_type(mixed["available"], cb.Series[bool])
 assert_type(mixed.col("pending"), cb.Expr[bool | None])
+unknown = Stock.pending
+assert_type(unknown == Stock.available, cb.Expr[bool | None])
+assert_type(Stock.units != Stock.reserved, cb.Expr[bool | None])
+assert_type(Stock.reserved.ge(Stock.units), cb.Expr[bool | None])
+assert_type(Stock.reserved.lt(1), cb.Expr[bool | None])
+assert_type(unknown.eq_missing(None), cb.Expr[bool])
+assert_type(unknown.ne_missing(Stock.available), cb.Expr[bool])
+assert_type(Rates["code"] == "A", cb.Expr[bool | None])
+assert_type(Rates["code"].ne_missing("A"), cb.Expr[bool])
+assert stock.filter(unknown).raw.is_empty()
+assert stock.filter(lambda c: c["pending"] == c["available"]).raw.is_empty()
+assert stock.filter(unknown.is_null()).raw.equals(stock.raw)
+assert stock.filter(unknown.is_not_null()).raw.is_empty()
+comparison = stock.select(
+    (unknown == Stock.pending).alias("equal"),
+    unknown.eq_missing(Stock.pending).alias("same"),
+    unknown.ne_missing(Stock.available).alias("different"),
+)
+assert_type(comparison["equal"], cb.Series[bool | None])
+assert_type(comparison["same"], cb.Series[bool])
+assert comparison.raw.row(0) == (None, True, True)
 """
 
 RUNTIME_ONLY = """
@@ -108,6 +129,10 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         'integer: cb.Expr[int] = stock.col("available")',
         'real: cb.Expr[float] = stock.col("units")',
         'optional: cb.Expr[int | None] = stock.col("units")',
+        'Sale.units.eq("A")',
+        "Sale.shop.ne_missing(Sale.units)",
+        "Sale.price > Sale.shop",
+        "stock.filter(Stock.reserved)",
     ]
     _check_types(query, QUERY, errors)
 
