@@ -1,9 +1,19 @@
 """Scalar expressions and named outputs for eager queries."""
 
 from dataclasses import dataclass
-from typing import LiteralString, Never, overload
+from typing import TYPE_CHECKING, LiteralString, Never, overload
 
 import polars as pl
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+type _NumberExpr = Expr[int] | Expr[float]
+type _NullableNumberExpr = Expr[int | None] | Expr[float | None]
+type _NumericExpr = _NumberExpr | _NullableNumberExpr
+# Expr is invariant. Keep the constrained parameter alongside the concrete
+# cases so each implementation accepts every overload without widening to Any.
+type _ArithmeticExpr[Number: (int, float)] = _NumericExpr | Expr[Number] | Expr[Number | None]
 
 
 @dataclass(frozen=True, eq=False)
@@ -48,23 +58,134 @@ class Expr[Value]:
     def __gt__(self: Expr[int] | Expr[float], threshold: float) -> Expr[bool]:
         return Expr(Plan(self.plan.raw > threshold, self.plan.inputs, bool))
 
-    @overload
-    def __mul__[V: (int, float)](self: Expr[int], factor: V) -> Expr[V]: ...
-    @overload
-    def __mul__(self: Expr[float], factor: float) -> Expr[float]: ...
-    def __mul__[V: (int, float)](self, factor: V) -> Expr[V] | Expr[float]:
-        value_type = int if self.plan.value_type is int and isinstance(factor, int) else float
-        return Expr(Plan(self.plan.raw * factor, self.plan.inputs, value_type))
+    def __bool__(self) -> Never:
+        raise TypeError(
+            "The truth value of an expression is ambiguous. Do not use Python 'and', 'or' or 'not' on expressions."
+        )
+
+    def _arithmetic(
+        self,
+        operation: Callable[[pl.Expr | float], pl.Expr],
+        other: object,
+        *,
+        division: bool = False,
+    ) -> Plan:
+        inputs = self.plan.inputs
+        nullable = self.plan.nullable
+        if isinstance(other, Expr):
+            operand = other.plan.raw
+            other_type = other.plan.value_type
+            inputs += other.plan.inputs
+            nullable = nullable or other.plan.nullable
+        elif isinstance(other, (int, float)):
+            operand = other
+            other_type = type(other)
+        else:
+            raise TypeError("Expected a number or a numeric expression")
+        if self.plan.value_type not in (int, float) or other_type not in (int, float):
+            raise TypeError("Arithmetic requires numeric operands")
+        value_type = float if division or float in (self.plan.value_type, other_type) else int
+        return Plan(operation(operand), inputs, value_type, nullable)
 
     @overload
-    def __add__(self: Expr[int], other: Expr[int]) -> Expr[int]: ...
+    def __add__[Number: (int, float)](self: Expr[int], other: Number | Expr[Number]) -> Expr[Number]: ...
     @overload
-    def __add__(self: Expr[int], other: Expr[float]) -> Expr[float]: ...
+    def __add__(self: Expr[float], other: float | _NumberExpr) -> Expr[float]: ...
     @overload
-    def __add__(self: Expr[float], other: Expr[int] | Expr[float]) -> Expr[float]: ...
-    def __add__(self, other: Expr[int] | Expr[float]) -> Expr[int] | Expr[float]:
-        value_type = int if self.plan.value_type is other.plan.value_type is int else float
-        return Expr(Plan(self.plan.raw + other.plan.raw, self.plan.inputs + other.plan.inputs, value_type))
+    def __add__(self: Expr[float | None], other: float | _NumberExpr) -> Expr[float | None]: ...
+    @overload
+    def __add__(self: Expr[float] | Expr[float | None], other: _NullableNumberExpr) -> Expr[float | None]: ...
+    @overload
+    def __add__[Number: (int, float)](self: Expr[int | None], other: Number | Expr[Number]) -> Expr[Number | None]: ...
+    @overload
+    def __add__[Number: (int, float)](
+        self: Expr[int] | Expr[int | None], other: Expr[Number | None]
+    ) -> Expr[Number | None]: ...
+    def __add__[Number: (int, float)](self, other: float | _ArithmeticExpr[Number]) -> _ArithmeticExpr[Number]:
+        return Expr(self._arithmetic(self.plan.raw.__add__, other))
+
+    @overload
+    def __sub__[Number: (int, float)](self: Expr[int], other: Number | Expr[Number]) -> Expr[Number]: ...
+    @overload
+    def __sub__(self: Expr[float], other: float | _NumberExpr) -> Expr[float]: ...
+    @overload
+    def __sub__(self: Expr[float | None], other: float | _NumberExpr) -> Expr[float | None]: ...
+    @overload
+    def __sub__(self: Expr[float] | Expr[float | None], other: _NullableNumberExpr) -> Expr[float | None]: ...
+    @overload
+    def __sub__[Number: (int, float)](self: Expr[int | None], other: Number | Expr[Number]) -> Expr[Number | None]: ...
+    @overload
+    def __sub__[Number: (int, float)](
+        self: Expr[int] | Expr[int | None], other: Expr[Number | None]
+    ) -> Expr[Number | None]: ...
+    def __sub__[Number: (int, float)](self, other: float | _ArithmeticExpr[Number]) -> _ArithmeticExpr[Number]:
+        return Expr(self._arithmetic(self.plan.raw.__sub__, other))
+
+    @overload
+    def __mul__[Number: (int, float)](self: Expr[int], other: Number | Expr[Number]) -> Expr[Number]: ...
+    @overload
+    def __mul__(self: Expr[float], other: float | _NumberExpr) -> Expr[float]: ...
+    @overload
+    def __mul__(self: Expr[float | None], other: float | _NumberExpr) -> Expr[float | None]: ...
+    @overload
+    def __mul__(self: Expr[float] | Expr[float | None], other: _NullableNumberExpr) -> Expr[float | None]: ...
+    @overload
+    def __mul__[Number: (int, float)](self: Expr[int | None], other: Number | Expr[Number]) -> Expr[Number | None]: ...
+    @overload
+    def __mul__[Number: (int, float)](
+        self: Expr[int] | Expr[int | None], other: Expr[Number | None]
+    ) -> Expr[Number | None]: ...
+    def __mul__[Number: (int, float)](self, other: float | _ArithmeticExpr[Number]) -> _ArithmeticExpr[Number]:
+        return Expr(self._arithmetic(self.plan.raw.__mul__, other))
+
+    @overload
+    def __truediv__(self: _NumberExpr, other: float | _NumberExpr) -> Expr[float]: ...
+    @overload
+    def __truediv__(self: _NullableNumberExpr, other: float | _NumericExpr) -> Expr[float | None]: ...
+    @overload
+    def __truediv__(self: _NumberExpr, other: _NullableNumberExpr) -> Expr[float | None]: ...
+    def __truediv__(self, other: float | _NumericExpr) -> Expr[float] | Expr[float | None]:
+        return Expr(self._arithmetic(self.plan.raw.__truediv__, other, division=True))
+
+    @overload
+    def __radd__[Number: (int, float)](self: Expr[int], other: Number) -> Expr[Number]: ...
+    @overload
+    def __radd__(self: Expr[float], other: float) -> Expr[float]: ...
+    @overload
+    def __radd__(self: Expr[float | None], other: float) -> Expr[float | None]: ...
+    @overload
+    def __radd__[Number: (int, float)](self: Expr[int | None], other: Number) -> Expr[Number | None]: ...
+    def __radd__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number]:
+        return Expr(self._arithmetic(self.plan.raw.__radd__, other))
+
+    @overload
+    def __rsub__[Number: (int, float)](self: Expr[int], other: Number) -> Expr[Number]: ...
+    @overload
+    def __rsub__(self: Expr[float], other: float) -> Expr[float]: ...
+    @overload
+    def __rsub__(self: Expr[float | None], other: float) -> Expr[float | None]: ...
+    @overload
+    def __rsub__[Number: (int, float)](self: Expr[int | None], other: Number) -> Expr[Number | None]: ...
+    def __rsub__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number]:
+        return Expr(self._arithmetic(self.plan.raw.__rsub__, other))
+
+    @overload
+    def __rmul__[Number: (int, float)](self: Expr[int], other: Number) -> Expr[Number]: ...
+    @overload
+    def __rmul__(self: Expr[float], other: float) -> Expr[float]: ...
+    @overload
+    def __rmul__(self: Expr[float | None], other: float) -> Expr[float | None]: ...
+    @overload
+    def __rmul__[Number: (int, float)](self: Expr[int | None], other: Number) -> Expr[Number | None]: ...
+    def __rmul__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number]:
+        return Expr(self._arithmetic(self.plan.raw.__rmul__, other))
+
+    @overload
+    def __rtruediv__(self: _NumberExpr, other: float) -> Expr[float]: ...
+    @overload
+    def __rtruediv__(self: _NullableNumberExpr, other: float) -> Expr[float | None]: ...
+    def __rtruediv__(self, other: float) -> Expr[float] | Expr[float | None]:
+        return Expr(self._arithmetic(self.plan.raw.__rtruediv__, other, division=True))
 
     def to[Name: str](self, target: Column[Name, Value] | BoundColumn[object, Value, Name]) -> Named[Name, Value]:
         field, _ = target.project()

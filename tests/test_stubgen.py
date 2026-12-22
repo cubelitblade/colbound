@@ -36,6 +36,10 @@ from models import Rates, Sale, Store
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
 assert_type(df.col("units"), cb.Expr[int])
 assert_type(df["price"].to_list(), list[float | None])
+subtotal = df.select((Sale.units * Sale.price).alias("subtotal"))
+assert_type(subtotal["subtotal"].to_list(), list[float | None])
+assert subtotal["subtotal"].to_list() == [None]
+assert_type(1 / Sale.price, cb.Expr[float | None])
 taxed = df.filter(Sale.enabled).with_columns((Sale.units * 0.1).alias("tax"))
 assert_type(taxed["tax"].to_list(), list[float])
 assert taxed["tax"].to_list() == [0.2]
@@ -78,6 +82,9 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         'only.col("units")',
         "Sale.missing",
         "df.select(Store.shop)",
+        "Sale.shop * 3",
+        "Sale.units + Sale.shop",
+        "Sale.price / Sale.enabled",
         'Store.DataFrame({"shop": [1]})',
         "Store.DataFrame({})",
         'Rates["missing"]',

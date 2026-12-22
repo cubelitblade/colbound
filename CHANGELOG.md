@@ -6,6 +6,10 @@ Public releases use their release dates.
 
 ## Unreleased
 
+### Added
+
+- Added more arithmetic operators.
+
 ## 0.1.0.dev1 - 2026-12-22
 
 ### Added
