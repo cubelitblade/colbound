@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, overload
 
-from .expressions import BoundColumn, Expr, Field, Plan, read
+from .expressions import BoundColumn, Column, Expr, Field, Plan, _OutputKey, read
 
 if TYPE_CHECKING:
     import polars as pl
@@ -109,7 +109,29 @@ class _Expressions[
     def __call__(self, name: Boolean) -> Expr[bool]: ...
     @overload
     def __call__(self, name: NullableBoolean) -> Expr[bool | None]: ...
-    def __call__(self, name: str) -> _ColumnExpr:
+    # Keep the value type in the key too. A descriptor without a stub has
+    # name Never, which by itself would match every group of names.
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, Text, str]) -> Column[Name, str]: ...
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, Integer, int]) -> Column[Name, int]: ...
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, Real, float]) -> Column[Name, float]: ...
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, NullableReal, float | None]) -> Column[Name, float | None]: ...
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, NullableText, str | None]) -> Column[Name, str | None]: ...
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, NullableInteger, int | None]) -> Column[Name, int | None]: ...
+    @overload
+    def __call__[Name: str](self, name: _OutputKey[Name, Boolean, bool]) -> Column[Name, bool]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _OutputKey[Name, NullableBoolean, bool | None]
+    ) -> Column[Name, bool | None]: ...
+    def __call__[Value](self, name: str | _OutputKey[str, str, Value]) -> _ColumnExpr | Column[str, Value]:
+        if isinstance(name, _OutputKey):
+            return Column(read(self.columns.resolve_field(name.field)))
         return Expr(read(self.columns.field(name)))
 
 
@@ -179,10 +201,15 @@ class Columns[Layout]:
                 return field
         raise KeyError(name)
 
+    def resolve_field(self, field: Field) -> Field:
+        stored = self.field(field.name)
+        if stored is not field:
+            raise ValueError(f"Unrelated column: {field.name}")
+        return stored
+
     def resolve(self, plan: Plan) -> pl.Expr:
         for field in plan.inputs:
-            if self.field(field.name) is not field:
-                raise ValueError(f"Unrelated column: {field.name}")
+            self.resolve_field(field)
         return plan.raw
 
     @property

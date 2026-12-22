@@ -39,8 +39,8 @@ def test_with_columns_and_references() -> None:
     result = enriched.pipe(lambda df: df.with_columns((Sale.amount + df.col("tax")).alias("total")))
     assert_type(result["total"].to_list(), list[float])
     assert result["total"].to_list() == [66.0, 110.0, 154.0]
-    only = result.select(Sale.shop, tax.ref)
-    assert only.filter(tax.ref > 10)["shop"].to_list() == ["C"]
+    only = result.select(Sale.shop, result.col(tax))
+    assert only.filter(lambda col: col(tax) > 10)["shop"].to_list() == ["C"]
     with pytest.raises(KeyError, match="amount"):
         only.select(tax)
     assert SALES.raw.columns == ["shop", "amount"]
@@ -56,15 +56,29 @@ def test_mean(values: list[int]) -> None:
     assert result["average"].to_list() == ([sum(values) / len(values)] if values else [None])
 
 
-def test_reference_reads_the_saved_value() -> None:
+def test_named_lookup_reads_the_saved_value_instead_of_recomputing() -> None:
     tax = (Sale.amount * 0.1).alias("tax")
     doubled = (Sale.amount * 2).to(Sale.amount)
-    out = SALES.with_columns(tax).select(doubled, tax.ref)
+    enriched = SALES.with_columns(tax)
+    out = enriched.select(doubled, enriched.col(tax))
     assert_type(out["amount"].to_list(), list[int])
     assert out["amount"].to_list() == [120, 200, 280]
-    assert out.filter(tax.ref > 10)["tax"].to_list() == [14.0]
+    assert out.filter(out.col(tax) > 10)["tax"].to_list() == [14.0]
     assert out.select(tax)["tax"].to_list() == [12.0, 20.0, 28.0]
     assert SALES["amount"].to_list() == [60, 100, 140]
+
+
+def test_named_lookup_checks_declaration_identity() -> None:
+    tax = (Sale.amount * 0.1).alias("tax")
+    other = (Sale.amount * 0.2).alias("tax")
+    taxed = SALES.with_columns(tax)
+    with pytest.raises(ValueError, match="Unrelated column: tax"):
+        taxed.col(other)
+    with pytest.raises(ValueError, match="Unrelated column: tax"):
+        taxed.filter(lambda col: col(other) > 0)
+    stored = taxed.col(tax)
+    with pytest.raises(ValueError, match="Unrelated column: tax"):
+        SALES.with_columns(other).select(stored)
 
 
 def test_explicit_float_output_and_unusual_names() -> None:
@@ -91,8 +105,9 @@ def test_reject_wrong_sources_and_duplicate_names() -> None:
     with pytest.raises(ValueError, match="Unrelated column"):
         SALES.filter(other > 10)
     tax = (Sale.amount * 0.1).alias("tax")
+    stored = SALES.with_columns(tax).col(tax)
     with pytest.raises(KeyError, match="tax"):
-        SALES.with_columns(tax, (Sale.amount + tax.ref).alias("total"))
+        SALES.with_columns(tax, (Sale.amount + stored).alias("total"))
     with pytest.raises(ValueError, match="Duplicate output"):
         SALES.with_columns(Sale.amount)
     with pytest.raises(ValueError, match="Duplicate output"):

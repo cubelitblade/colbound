@@ -79,3 +79,16 @@ def test_key_and_aggregate_names_and_sources() -> None:
         grouped.agg(Sale.qty.sum().alias("total"), Sale.price.mean().alias("total"))
     with pytest.raises(TypeError, match=r"quantities.*list"):
         grouped.agg(Sale.qty.alias("quantities"))
+
+
+def test_group_by_stored_column_and_read_named_aggregates() -> None:
+    shop = Sale.shop.alias("store")
+    other = Sale.shop.alias("other")
+    orders = SALES.with_columns(shop, other)
+    average = Sale.qty.mean().alias("avg")
+    total = Sale.qty.sum().alias("total")
+    summary = orders.group_by(orders.col(shop), maintain_order=True).agg(average, total)
+    assert_type(summary["store"], cb.Series[str])
+    assert summary.select(summary.col(shop), summary.col(average)).raw.rows() == [("A", 1.5), ("B", 3.0)]
+    combined = summary.select(summary.col(total).sum().alias("combined"))
+    assert combined["combined"].to_list() == [6]

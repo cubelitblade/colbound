@@ -307,7 +307,7 @@ class Other(cb.Schema):
 """
 
 BASIC = """
-from typing import assert_type
+from typing import Literal, assert_type
 import colbound as cb
 from models import Sale, Other
 
@@ -332,6 +332,10 @@ assert_type(four["tax"], cb.Series[float])
 assert_type(four.col("total"), cb.Expr[int])
 assert_type(batch["boxes"], cb.Series[int])
 assert_type(batch.col("fee"), cb.Expr[float])
+assert_type(batch.col(tax), cb.Column[Literal["tax"], float])
+tax_only = batch.select(batch.col(tax))
+assert_type(tax_only["tax"], cb.Series[float])
+assert tax_only.filter(lambda col: col(tax) > 10).raw.rows() == [(12.0,)]
 assert four.filter(lambda c: c["boxes"] > 0)["total"].to_list() == [240]
 assert batch.raw.row(0) == (12.0, 4, 60.0, 240)
 assert taxed["tax"].to_list() == [12.0]
@@ -358,6 +362,11 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
         "df.select(tax, Other.amount, boxes)",
         "df.with_columns(tax, boxes, 12)",
         'pair["fee"]',
+        "pair.col(fee)",
+        "tax_only.col(fee)",
+        'tax_only["fee"]',
+        "tax_only.filter(lambda col: col(fee) > 0)",
+        "tax.ref",
         'four.col("missing")',
         "batch[Sale.amount]",
         'df.col("tax")',

@@ -1,5 +1,5 @@
 from importlib.resources import files
-from typing import Literal, assert_type
+from typing import Literal, Never, assert_type
 
 import polars as pl
 
@@ -38,6 +38,10 @@ def test_installed_model_types() -> None:
     assert_type(taxed[Sale.amount], cb.Series[int])
     assert_type(taxed["tax"], cb.Series[float])
     assert taxed["tax"].to_list() == [12.0]
+    doubled = (Sale.amount * 2).to(Sale.amount)
+    projected = df.select(doubled)
+    assert_type(projected.col(doubled), cb.Column[Never, int])
+    assert projected.filter(projected.col(doubled) > 100).raw.rows() == [(240,)]
 
 
 def test_installed_predicates() -> None:
@@ -73,11 +77,12 @@ def test_installed_group_by() -> None:
     df = Sale.DataFrame({"amount": [120, 40, 80]})
     grouped = df.group_by((Sale.amount > 50).alias("large"), maintain_order=True)
     assert_type(grouped, cb.GroupBy[FieldType[Literal["large"], bool]])
-    summary = grouped.agg(Sale.amount.sum().alias("total"))
+    total = Sale.amount.sum().alias("total")
+    summary = grouped.agg(total)
     assert_type(summary["large"], cb.Series[bool])
     assert_type(summary.col("total"), cb.Expr[int])
     assert summary.raw.rows() == [(True, 200), (False, 40)]
-    large = summary.filter(lambda col: col("large") & (assert_type(col("total"), cb.Expr[int]) > 100))
+    large = summary.filter(lambda col: col("large") & (assert_type(col(total), cb.Column[Literal["total"], int]) > 100))
     assert large.raw.rows() == [(True, 200)]
 
 
@@ -99,13 +104,18 @@ def test_small_projections_preserve_name_value_pairs() -> None:
     assert_type(triple["tax"], cb.Series[float])
     assert_type(triple.col("twice"), cb.Expr[int])
     assert_type(triple["fee"], cb.Series[float])
-    projected = pair.select(tax.ref, twice.ref, fee)
+    assert_type(triple.col(tax), cb.Column[Literal["tax"], float])
+    assert_type(triple.select(triple.col(tax)), cb.Frame[None, Tax])
+    projected = pair.select(pair.col(tax), pair.col(twice), fee)
     assert_type(projected, cb.Frame[None, Tax, Twice, Fee])
-    reversed_pair = projected.select(twice.ref, tax.ref)
+    stored_tax = projected.col(tax)
+    stored_twice = projected.col(twice)
+    reversed_pair = projected.select(stored_twice, stored_tax)
     assert_type(reversed_pair, cb.Frame[None, Twice, Tax])
     assert reversed_pair.raw.row(0) == (240, 12.0)
-    assert_type(cb.from_polars(projected.raw, tax.ref, twice.ref, fee.ref), cb.Frame[None, Tax, Twice, Fee])
-    assert_type(cb.from_polars(reversed_pair.raw, twice.ref, tax.ref), cb.Frame[None, Twice, Tax])
+    restored = cb.from_polars(projected.raw, stored_tax, stored_twice, projected.col(fee))
+    assert_type(restored, cb.Frame[None, Tax, Twice, Fee])
+    assert_type(cb.from_polars(reversed_pair.raw, stored_twice, stored_tax), cb.Frame[None, Twice, Tax])
 
 
 if __name__ == "__main__":

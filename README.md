@@ -31,12 +31,32 @@ from models import Sale
 df = Sale.DataFrame({"shop": ["A", "B"], "amount": [120, 40], "quantity": [2, 1]})
 amounts = df[Sale.amount].to_list()  # list[int]
 taxed = df.filter(Sale.quantity > 1).with_columns((Sale.amount * 0.1).alias("tax"))
-tax = taxed["tax"].to_list()  # list[float] -> [12.0]
+tax_values = taxed["tax"].to_list()  # list[float] -> [12.0]
 ```
 
 You can also use `Sale.DataFrame(raw)` to validate an existing Polars DataFrame.
 The column names, order, and Polars data types must match the declaration exactly.
 Validation leaves the data unchanged.
+
+## Read saved results
+
+Name a calculation with `alias()`, then pass the named expression to the result frame's `col()` method.
+In this example, we calculate tax before doubling the amount. We can then read the original tax or
+recalculate it on the doubled amount.
+
+```python
+tax = (Sale.amount * 0.1).alias("tax")
+taxed = df.with_columns(tax)
+doubled = taxed.select((Sale.amount * 2).to(Sale.amount), taxed.col(tax))
+
+saved = doubled.select(doubled.col(tax))  # Read the saved tax amounts [12.0, 4.0]
+updated = doubled.select(tax)  # Recalculate tax using the doubled amounts, yielding [24.0, 8.0]
+high_tax = doubled.filter(lambda col: col(tax) > 10)
+```
+
+If you're migrating from an earlier version, replace `tax.ref` with `taxed.col(tax)`, where `taxed` is the frame
+that stores the column. You can still use `taxed.col("tax")` in a calculation. Passing the original named
+expression also checks the column's origin and preserves its exact name for `select()` and `group_by()`.
 
 ## Combine filter conditions
 

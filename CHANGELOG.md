@@ -6,6 +6,15 @@ Public releases use their release dates.
 
 ## Unreleased
 
+### Changed
+
+- The result frame now determines the type of a saved column.
+
+### Removed
+
+- Removed `Named.ref`. To read a saved result, replace `tax.ref` with `taxed.col(tax)`, where `taxed` is the frame
+  that stores the column.
+
 ## 0.1.0.dev3 - 2026-12-22
 
 ### Added

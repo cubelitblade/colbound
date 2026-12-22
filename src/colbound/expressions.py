@@ -464,7 +464,7 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         """Name the computation.
 
         Returns:
-            A named output whose `.ref` reads the stored result.
+            A named computation. Pass it to the result frame's `col()` to read the stored value.
         """
         return Named(self, Field(name, self.plan.value_type, self.plan.nullable))
 
@@ -501,18 +501,20 @@ class Descriptor[Value]:
 
 
 @dataclass(frozen=True)
-class Named[Name: str, Value]:
+class _OutputKey[Name: str, Allowed: str, Value]:
+    """Capture the exact name while checking it against a frame's names for this value type."""
+
     expr: Expr[Value]
     field: Field
+
+
+@dataclass(frozen=True)
+class Named[Name: str, Value](_OutputKey[Name, Name, Value]):
+    """Evaluate with select() or read the materialized column with col()."""
 
     @property
     def plan(self) -> Plan:
         return self.expr.plan
-
-    @property
-    def ref(self) -> Column[Name, Value]:
-        """Read the stored result without repeating the computation."""
-        return Column(read(self.field))
 
     def project(self) -> tuple[Field, Plan]:
         return self.field, self.plan
