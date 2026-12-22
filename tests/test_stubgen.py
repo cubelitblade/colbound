@@ -36,6 +36,15 @@ class Flags(cb.Schema):
     right: bool | None
 
 Rates = cb.generate(cb.Schema({"tax rate": pl.Float32, "code": str | None}))
+
+@cb.generate
+class Parcel(cb.Schema):
+    labels: list[str]
+    weights: Annotated[list[float | None], pl.List(pl.Float32)]
+    counts: list[int] | None
+    flags: list[bool | None] | None
+
+Tags = cb.generate(cb.Schema({"tag ids": list[int | None], "labels": pl.List(pl.String)}))
 """
 
 QUERY = """
@@ -43,7 +52,7 @@ from typing import assert_type
 
 import colbound as cb
 import polars as pl
-from models import Flags, Rates, Sale, Stock, Store
+from models import Flags, Parcel, Rates, Sale, Stock, Store, Tags
 
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
 assert_type(df.col("units"), cb.Expr[int])
@@ -79,6 +88,11 @@ assert_type(mixed["units"], cb.Series[int])
 assert_type(mixed.col("reserved"), cb.Expr[int | None])
 assert_type(mixed["available"], cb.Series[bool])
 assert_type(mixed.col("pending"), cb.Expr[bool | None])
+expanded = mixed.with_columns(
+    Stock.units.alias("a"), Stock.reserved.alias("b"), Stock.available.alias("c"), Stock.pending.alias("d")
+)
+assert_type(expanded.col("a"), cb.Expr[int])
+assert_type(expanded["reserved"], cb.Series[int | None])
 unknown = Stock.pending
 assert_type(unknown == Stock.available, cb.Expr[bool | None])
 assert_type(Stock.units != Stock.reserved, cb.Expr[bool | None])
@@ -122,11 +136,11 @@ assert flags_df.filter(right | True).raw.height == 9
 
 AGGREGATES = """
 price = Sale.price
-assert_type(price.sum(), cb.Expr[float])
-assert_type(price.mean(), cb.Expr[float | None])
-assert_type(Stock.reserved.sum(), cb.Expr[int])
-assert_type(Stock.reserved.min(), cb.Expr[int | None])
-assert_type(Rates["code"].max(), cb.Expr[str | None])
+assert_type(price.sum(), cb.Expr[float, cb.Scalar])
+assert_type(price.mean(), cb.Expr[float | None, cb.Scalar])
+assert_type(Stock.reserved.sum(), cb.Expr[int, cb.Scalar])
+assert_type(Stock.reserved.min(), cb.Expr[int | None, cb.Scalar])
+assert_type(Rates["code"].max(), cb.Expr[str | None, cb.Scalar])
 totals = df.select(
     price.len().alias("rows"),
     price.count().alias("present"),
@@ -139,12 +153,12 @@ assert totals.raw.row(0) == (1, 0, 0.0, None, None, None)
 assert totals.raw.dtypes == [pl.UInt32, pl.UInt32, pl.Float32, pl.Float32, pl.Float32, pl.Float32]
 assert_type(totals["total"], cb.Series[float])
 assert_type(totals["low"], cb.Series[float | None])
-assert_type(left.sum(), cb.Expr[int])
-assert_type(left.mean(), cb.Expr[float | None])
-assert_type(left.all(), cb.Expr[bool])
-assert_type(left.any(ignore_nulls=True), cb.Expr[bool])
-assert_type(left.all(ignore_nulls=False), cb.Expr[bool | None])
-assert_type(left.any(ignore_nulls=False), cb.Expr[bool | None])
+assert_type(left.sum(), cb.Expr[int, cb.Scalar])
+assert_type(left.mean(), cb.Expr[float | None, cb.Scalar])
+assert_type(left.all(), cb.Expr[bool, cb.Scalar])
+assert_type(left.any(ignore_nulls=True), cb.Expr[bool, cb.Scalar])
+assert_type(left.all(ignore_nulls=False), cb.Expr[bool | None, cb.Scalar])
+assert_type(left.any(ignore_nulls=False), cb.Expr[bool | None, cb.Scalar])
 for value in (True, False, None):
     sample = Flags.DataFrame({"left": [value, None], "right": [None, None]})
     reduced = sample.select(
@@ -188,6 +202,30 @@ assert_type(by_flag["any_right"], cb.Series[bool | None])
 assert by_flag.raw.rows() == [(True, False, True), (False, False, True), (None, False, True)]
 """
 
+LISTS = """
+parcels = Parcel.DataFrame({
+    "labels": [["A"], []], "weights": [[1.5, None], []], "counts": [None, [2]], "flags": [[None], None]
+})
+assert_type(parcels["labels"].to_list(), list[list[str]])
+assert_type(parcels[Parcel.weights], cb.Series[list[float | None]])
+assert_type(parcels.col("counts"), cb.Expr[list[int] | None])
+assert_type(parcels["flags"].to_list(), list[list[bool | None] | None])
+assert parcels["flags"].to_list() == [[None], None]
+counts = Parcel.counts.alias("quantities")
+details = parcels.select(Parcel.labels, Parcel.weights, counts, Parcel.flags, Parcel.flags.count().alias("n"))
+assert_type(details["n"], cb.Series[int])
+assert_type(details.col("flags"), cb.Expr[list[bool | None] | None])
+assert_type(details["weights"], cb.Series[list[float | None]])
+assert_type(details["quantities"], cb.Series[list[int] | None])
+present = details.filter(lambda col: col(counts).is_not_null())
+assert present["quantities"].to_list() == [[2]]
+assert_type(present.select(present.col(counts))["quantities"], cb.Series[list[int] | None])
+tags = Tags.DataFrame({"tag ids": [[1, None]], "labels": [["A"]]})
+assert_type(tags.col("tag ids"), cb.Expr[list[int | None]])
+assert_type(tags.select(Tags["labels"])["labels"], cb.Series[list[str]])
+assert tags["tag ids"].to_list() == [[1, None]]
+"""
+
 RUNTIME_ONLY = """
 try:
     df.select(Store.shop)
@@ -204,11 +242,23 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     subprocess.run([sys.executable, "-m", "colbound.stubgen", "models"], check=True)
     generate("models", check=True)
     query = Path("query.py")
-    valid = QUERY + AGGREGATES + GROUPED
+    valid = QUERY + AGGREGATES + GROUPED + LISTS
     query.write_text(valid + RUNTIME_ONLY, encoding="utf-8")
     subprocess.run([sys.executable, query], check=True)
     errors = [
         'df.col("tax")',
+        'details["counts"]',
+        'expanded.col("typo")',
+        'expanded["typo"]',
+        'tags.col("missing")',
+        'parcels.col("weights").sum()',
+        "Parcel.counts.mean()",
+        "Parcel.labels + 1",
+        'Tags.DataFrame({"tag ids": [["A"]], "labels": [["A"]]})',
+        'Tags.DataFrame({"tag ids": [[1]], "labels": [[None]]})',
+        'invalid_list: cb.Expr[list[int]] = details.col("quantities")',
+        'invalid_item: cb.Series[list[float]] = details["weights"]',
+        'details.col(counts).to(Tags["tag ids"])',
         'only.col("units")',
         "Sale.missing",
         "df.select(Store.shop)",
@@ -235,8 +285,12 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Sale.units.all()",
         "Sale.price.any()",
         "Flags.left.all(False)",
-        "wrong_total: cb.Expr[float] = Flags.left.sum()",
-        "wrong_flag: cb.Expr[bool] = Flags.right.any(ignore_nulls=False)",
+        "wrong_total: cb.Expr[float, cb.Scalar] = Flags.left.sum()",
+        "wrong_flag: cb.Expr[bool, cb.Scalar] = Flags.right.any(ignore_nulls=False)",
+        "row_as_scalar: cb.Expr[int, cb.Scalar] = Sale.units + 1",
+        "scalar_as_row: cb.Expr[int] = Sale.units.sum()",
+        "mixed_as_scalar: cb.Expr[int, cb.Scalar] = Sale.units + Sale.units.sum()",
+        'stored_as_scalar: cb.Expr[int, cb.Scalar] = summary.col("total")',
         "sales.group_by()",
         "sales.group_by(Store.shop)",
         "groups.agg(Sale.units)",

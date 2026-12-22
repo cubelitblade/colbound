@@ -3,8 +3,9 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 
-from ._lookup import Batch, Columns, FieldType, Series, _Expressions, _Layout, _SeriesLookup
-from .expressions import BoundColumn, Column, Expr, Field, Named, Plan, _Predicate
+from ._fields import Field, ListType
+from ._lookup import Batch, Columns, FieldType, ListBatch, Series, _Expressions, _Layout, _SeriesLookup
+from .expressions import BoundColumn, Column, Expr, Named, Plan, Rows, Scalar, _Predicate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -22,7 +23,11 @@ class _Projectable(Protocol):
 
 # Require an argument without enumerating positions or overlapping agg()'s key-only result.
 type _NonEmpty[T] = tuple[T, *tuple[T, ...]]
-type _Output[Owner, Name: str, Value] = Column[Name, Value] | Named[Name, Value] | BoundColumn[Owner, Value, Name]
+type _NamedOutput[Name: str, Value] = Named[Name, Value, Rows] | Named[Name, Value, Scalar]
+type _FilterPredicate = _Predicate[Rows] | _Predicate[Scalar]
+type _Output[Owner, Name: str, Value] = (
+    Column[Name, Value] | _NamedOutput[Name, Value] | BoundColumn[Owner, Value, Name]
+)
 type _Outputs[
     Owner,
     Text: str,
@@ -64,6 +69,80 @@ type Input[
 )
 
 
+type _ListOutputs[
+    Owner,
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
+] = (
+    _Output[Owner, TextList, list[str]]
+    | _Output[Owner, IntegerList, list[int]]
+    | _Output[Owner, RealList, list[float]]
+    | _Output[Owner, NullableRealList, list[float | None]]
+    | _Output[Owner, NullableTextList, list[str | None]]
+    | _Output[Owner, NullableIntegerList, list[int | None]]
+    | _Output[Owner, BooleanList, list[bool]]
+    | _Output[Owner, NullableBooleanList, list[bool | None]]
+    | _Output[Owner, OptionalTextList, list[str] | None]
+    | _Output[Owner, OptionalIntegerList, list[int] | None]
+    | _Output[Owner, OptionalRealList, list[float] | None]
+    | _Output[Owner, OptionalNullableRealList, list[float | None] | None]
+    | _Output[Owner, OptionalNullableTextList, list[str | None] | None]
+    | _Output[Owner, OptionalNullableIntegerList, list[int | None] | None]
+    | _Output[Owner, OptionalBooleanList, list[bool] | None]
+    | _Output[Owner, OptionalNullableBooleanList, list[bool | None] | None]
+)
+
+type _ListInputs[
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
+] = (
+    Column[TextList, list[str]]
+    | Column[IntegerList, list[int]]
+    | Column[RealList, list[float]]
+    | Column[NullableRealList, list[float | None]]
+    | Column[NullableTextList, list[str | None]]
+    | Column[NullableIntegerList, list[int | None]]
+    | Column[BooleanList, list[bool]]
+    | Column[NullableBooleanList, list[bool | None]]
+    | Column[OptionalTextList, list[str] | None]
+    | Column[OptionalIntegerList, list[int] | None]
+    | Column[OptionalRealList, list[float] | None]
+    | Column[OptionalNullableRealList, list[float | None] | None]
+    | Column[OptionalNullableTextList, list[str | None] | None]
+    | Column[OptionalNullableIntegerList, list[int | None] | None]
+    | Column[OptionalBooleanList, list[bool] | None]
+    | Column[OptionalNullableBooleanList, list[bool | None] | None]
+)
+
+
 def _resolve_outputs(
     columns: Columns[object], outputs: Sequence[_Projectable], existing: tuple[Field, ...] = ()
 ) -> tuple[list[pl.Expr], tuple[Field, ...]]:
@@ -87,9 +166,16 @@ def _validate(raw: pl.DataFrame, fields: tuple[Field, ...]) -> None:
         raise ValueError("Expected exactly the declared columns in order")
     for field, series in zip(fields, raw.iter_columns(), strict=True):
         if not field.accepts(series.dtype):
-            raise TypeError(f"{field.name} requires {field.dtype}, got {series.dtype}")
+            raise TypeError(f"{field.name} requires {field.physical}, got {series.dtype}")
         if not field.nullable and series.null_count():
             raise ValueError(f"{field.name} contains nulls")
+        # Empty and missing lists have no elements to validate.
+        if (
+            isinstance(field.dtype, ListType)
+            and not field.dtype.nullable
+            and series.explode(empty_as_null=False, keep_nulls=False).null_count()
+        ):
+            raise ValueError(f"{field.name} contains null elements")
 
 
 @dataclass(frozen=True)
@@ -123,12 +209,78 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         NullableInteger: str = Never,
         Boolean: str = Never,
         NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
     ](
         self: _View[
-            Owner, _Layout[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            Owner,
+            _Layout[
+                Text,
+                Integer,
+                Real,
+                NullableReal,
+                NullableText,
+                NullableInteger,
+                Boolean,
+                NullableBoolean,
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ],
         ],
     ) -> _SeriesLookup[
-        Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
+        Owner,
+        Text,
+        Integer,
+        Real,
+        NullableReal,
+        NullableText,
+        NullableInteger,
+        Boolean,
+        NullableBoolean,
+        TextList,
+        IntegerList,
+        RealList,
+        NullableRealList,
+        NullableTextList,
+        NullableIntegerList,
+        BooleanList,
+        NullableBooleanList,
+        OptionalTextList,
+        OptionalIntegerList,
+        OptionalRealList,
+        OptionalNullableRealList,
+        OptionalNullableTextList,
+        OptionalNullableIntegerList,
+        OptionalBooleanList,
+        OptionalNullableBooleanList,
     ]:
         return _SeriesLookup(self.raw, self.columns)
 
@@ -145,14 +297,81 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         NullableInteger: str = Never,
         Boolean: str = Never,
         NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
     ](
         self: _View[
-            Owner, _Layout[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            Owner,
+            _Layout[
+                Text,
+                Integer,
+                Real,
+                NullableReal,
+                NullableText,
+                NullableInteger,
+                Boolean,
+                NullableBoolean,
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ],
         ],
-    ) -> _Expressions[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]:
+    ) -> _Expressions[
+        Text,
+        Integer,
+        Real,
+        NullableReal,
+        NullableText,
+        NullableInteger,
+        Boolean,
+        NullableBoolean,
+        TextList,
+        IntegerList,
+        RealList,
+        NullableRealList,
+        NullableTextList,
+        NullableIntegerList,
+        BooleanList,
+        NullableBooleanList,
+        OptionalTextList,
+        OptionalIntegerList,
+        OptionalRealList,
+        OptionalNullableRealList,
+        OptionalNullableTextList,
+        OptionalNullableIntegerList,
+        OptionalBooleanList,
+        OptionalNullableBooleanList,
+    ]:
         return _Expressions(self.columns)
 
-    def filter(self, predicate: _Predicate | Callable[[Columns[tuple[None, *Fields]]], _Predicate]) -> Self:
+    def filter(self, predicate: _FilterPredicate | Callable[[Columns[tuple[None, *Fields]]], _FilterPredicate]) -> Self:
         expr = predicate if isinstance(predicate, Expr) else predicate(self.columns)
         return type(self)(self.raw.filter(self.columns.resolve(expr.plan)), self.columns)
 
@@ -187,6 +406,90 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         ],
         maintain_order: bool = False,
     ) -> GroupBy[Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]]: ...
+    @overload
+    def group_by[
+        Text: str = Never,
+        Integer: str = Never,
+        Real: str = Never,
+        NullableReal: str = Never,
+        NullableText: str = Never,
+        NullableInteger: str = Never,
+        Boolean: str = Never,
+        NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
+    ](
+        self,
+        *by: *_NonEmpty[
+            _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            | _ListOutputs[
+                Owner,
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ]
+        ],
+        maintain_order: bool = False,
+    ) -> GroupBy[
+        Batch[
+            Text,
+            Integer,
+            Real,
+            NullableReal,
+            NullableText,
+            NullableInteger,
+            Boolean,
+            NullableBoolean,
+            *tuple[
+                ListBatch[
+                    TextList,
+                    IntegerList,
+                    RealList,
+                    NullableRealList,
+                    NullableTextList,
+                    NullableIntegerList,
+                    BooleanList,
+                    NullableBooleanList,
+                    OptionalTextList,
+                    OptionalIntegerList,
+                    OptionalRealList,
+                    OptionalNullableRealList,
+                    OptionalNullableTextList,
+                    OptionalNullableIntegerList,
+                    OptionalBooleanList,
+                    OptionalNullableBooleanList,
+                ],
+                ...,
+            ],
+        ]
+    ]: ...
     def group_by(self, *by: _Projectable, maintain_order: bool = False) -> _Grouping:
         if not by:
             raise ValueError("Expected at least one grouping key")
@@ -233,6 +536,90 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         ],
     ) -> Frame[
         None, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+    ]: ...
+    @overload
+    def select[
+        Text: str = Never,
+        Integer: str = Never,
+        Real: str = Never,
+        NullableReal: str = Never,
+        NullableText: str = Never,
+        NullableInteger: str = Never,
+        Boolean: str = Never,
+        NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
+    ](
+        self,
+        *outputs: _Outputs[
+            Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
+        ]
+        | _ListOutputs[
+            Owner,
+            TextList,
+            IntegerList,
+            RealList,
+            NullableRealList,
+            NullableTextList,
+            NullableIntegerList,
+            BooleanList,
+            NullableBooleanList,
+            OptionalTextList,
+            OptionalIntegerList,
+            OptionalRealList,
+            OptionalNullableRealList,
+            OptionalNullableTextList,
+            OptionalNullableIntegerList,
+            OptionalBooleanList,
+            OptionalNullableBooleanList,
+        ],
+    ) -> Frame[
+        None,
+        Batch[
+            Text,
+            Integer,
+            Real,
+            NullableReal,
+            NullableText,
+            NullableInteger,
+            Boolean,
+            NullableBoolean,
+            *tuple[
+                ListBatch[
+                    TextList,
+                    IntegerList,
+                    RealList,
+                    NullableRealList,
+                    NullableTextList,
+                    NullableIntegerList,
+                    BooleanList,
+                    NullableBooleanList,
+                    OptionalTextList,
+                    OptionalIntegerList,
+                    OptionalRealList,
+                    OptionalNullableRealList,
+                    OptionalNullableTextList,
+                    OptionalNullableIntegerList,
+                    OptionalBooleanList,
+                    OptionalNullableBooleanList,
+                ],
+                ...,
+            ],
+        ],
     ]: ...
     def select(self, *outputs: _Projectable) -> _View[None, object]:
         raw, fields = self._project(outputs, keep=False)
@@ -283,6 +670,91 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         *Fields,
         Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
     ]: ...
+    @overload
+    def with_columns[
+        Text: str = Never,
+        Integer: str = Never,
+        Real: str = Never,
+        NullableReal: str = Never,
+        NullableText: str = Never,
+        NullableInteger: str = Never,
+        Boolean: str = Never,
+        NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
+    ](
+        self,
+        *outputs: _Outputs[
+            Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
+        ]
+        | _ListOutputs[
+            Owner,
+            TextList,
+            IntegerList,
+            RealList,
+            NullableRealList,
+            NullableTextList,
+            NullableIntegerList,
+            BooleanList,
+            NullableBooleanList,
+            OptionalTextList,
+            OptionalIntegerList,
+            OptionalRealList,
+            OptionalNullableRealList,
+            OptionalNullableTextList,
+            OptionalNullableIntegerList,
+            OptionalBooleanList,
+            OptionalNullableBooleanList,
+        ],
+    ) -> Frame[
+        Owner,
+        *Fields,
+        Batch[
+            Text,
+            Integer,
+            Real,
+            NullableReal,
+            NullableText,
+            NullableInteger,
+            Boolean,
+            NullableBoolean,
+            *tuple[
+                ListBatch[
+                    TextList,
+                    IntegerList,
+                    RealList,
+                    NullableRealList,
+                    NullableTextList,
+                    NullableIntegerList,
+                    BooleanList,
+                    NullableBooleanList,
+                    OptionalTextList,
+                    OptionalIntegerList,
+                    OptionalRealList,
+                    OptionalNullableRealList,
+                    OptionalNullableTextList,
+                    OptionalNullableIntegerList,
+                    OptionalBooleanList,
+                    OptionalNullableBooleanList,
+                ],
+                ...,
+            ],
+        ],
+    ]: ...
     def with_columns(self, *outputs: _Projectable) -> _View[Owner, object]:
         raw, fields = self._project(outputs, keep=True)
         return type(self)(raw, Columns(fields))
@@ -298,14 +770,14 @@ type _Aggregates[
     Boolean: str,
     NullableBoolean: str,
 ] = (
-    Named[Text, str]
-    | Named[Integer, int]
-    | Named[Real, float]
-    | Named[NullableReal, float | None]
-    | Named[NullableText, str | None]
-    | Named[NullableInteger, int | None]
-    | Named[Boolean, bool]
-    | Named[NullableBoolean, bool | None]
+    _NamedOutput[Text, str]
+    | _NamedOutput[Integer, int]
+    | _NamedOutput[Real, float]
+    | _NamedOutput[NullableReal, float | None]
+    | _NamedOutput[NullableText, str | None]
+    | _NamedOutput[NullableInteger, int | None]
+    | _NamedOutput[Boolean, bool]
+    | _NamedOutput[NullableBoolean, bool | None]
 )
 
 
@@ -316,15 +788,15 @@ class _Grouping:
     _keys: tuple[Field, ...]
 
 
-class GroupBy[Keys](_Grouping):
+class GroupBy[*Keys](_Grouping):
     """Resolve aggregates against the input and preserve the grouping keys in the output."""
 
     @overload
-    def agg(self) -> Frame[None, Keys]: ...
+    def agg(self) -> Frame[None, *Keys]: ...
     @overload
     def agg[Name: str, Value](
-        self, *aggs: *_NonEmpty[Named[Name, Value]]
-    ) -> Frame[None, Keys, FieldType[Name, Value]]: ...
+        self, *aggs: *_NonEmpty[_NamedOutput[Name, Value]]
+    ) -> Frame[None, *Keys, FieldType[Name, Value]]: ...
     @overload
     def agg[
         Text: str = Never,
@@ -341,16 +813,18 @@ class GroupBy[Keys](_Grouping):
             _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
-        None, Keys, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+        None, *Keys, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
     ]: ...
     def agg(self, *aggs: _Projectable) -> _View[None, object]:
         exprs, fields = _resolve_outputs(self._columns, aggs, self._keys)
         result = self._groups.agg(*exprs)
         # In a group, Polars collects row expressions into lists. A scalar
         # result can also be a calculation over several aggregates.
-        for name, dtype in result.schema.items():
-            if dtype.is_nested():
-                raise TypeError(f"{name} produced a list. Use a scalar aggregation such as sum() or mean().")
+        schema = result.schema
+        for field in fields[len(self._keys) :]:
+            dtype = schema[field.name]
+            if dtype.is_nested() and not (isinstance(field.dtype, ListType) and field.accepts(dtype)):
+                raise TypeError(f"{field.name} produced a list. Use a scalar aggregation such as sum() or mean().")
         return Frame[None](result, Columns(fields))
 
 
@@ -389,6 +863,87 @@ def from_polars[
     raw: pl.DataFrame,
     *columns: Input[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
 ) -> Frame[None, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]]: ...
+@overload
+def from_polars[
+    Text: str = Never,
+    Integer: str = Never,
+    Real: str = Never,
+    NullableReal: str = Never,
+    NullableText: str = Never,
+    NullableInteger: str = Never,
+    Boolean: str = Never,
+    NullableBoolean: str = Never,
+    TextList: str = Never,
+    IntegerList: str = Never,
+    RealList: str = Never,
+    NullableRealList: str = Never,
+    NullableTextList: str = Never,
+    NullableIntegerList: str = Never,
+    BooleanList: str = Never,
+    NullableBooleanList: str = Never,
+    OptionalTextList: str = Never,
+    OptionalIntegerList: str = Never,
+    OptionalRealList: str = Never,
+    OptionalNullableRealList: str = Never,
+    OptionalNullableTextList: str = Never,
+    OptionalNullableIntegerList: str = Never,
+    OptionalBooleanList: str = Never,
+    OptionalNullableBooleanList: str = Never,
+](
+    raw: pl.DataFrame,
+    *columns: Input[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+    | _ListInputs[
+        TextList,
+        IntegerList,
+        RealList,
+        NullableRealList,
+        NullableTextList,
+        NullableIntegerList,
+        BooleanList,
+        NullableBooleanList,
+        OptionalTextList,
+        OptionalIntegerList,
+        OptionalRealList,
+        OptionalNullableRealList,
+        OptionalNullableTextList,
+        OptionalNullableIntegerList,
+        OptionalBooleanList,
+        OptionalNullableBooleanList,
+    ],
+) -> Frame[
+    None,
+    Batch[
+        Text,
+        Integer,
+        Real,
+        NullableReal,
+        NullableText,
+        NullableInteger,
+        Boolean,
+        NullableBoolean,
+        *tuple[
+            ListBatch[
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ],
+            ...,
+        ],
+    ],
+]: ...
 def from_polars(raw: pl.DataFrame, *columns: _Projectable) -> _View[None, object]:
     if not columns or not all(isinstance(c, Column) for c in columns):
         raise TypeError("Expected input columns")

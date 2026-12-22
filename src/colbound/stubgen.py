@@ -8,17 +8,24 @@ from runpy import run_path
 from typing import TYPE_CHECKING
 
 from ._discovery import STUB_HEADER, check_exports, check_mixed_module, discover, resolve_source
+from ._fields import ListType
 from .expressions import Descriptor
 from .schema import Schema
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from .expressions import Field
+    from ._fields import Field
 
 
 def _value(field: Field) -> str:
-    return field.value_type.__name__ + (" | None" if field.nullable else "")
+    value = field.value_type
+    if isinstance(value, ListType):
+        item = value.value_type.__name__ + (" | None" if value.nullable else "")
+        name = f"list[{item}]"
+    else:
+        name = value.__name__
+    return name + (" | None" if field.nullable else "")
 
 
 def _inputs(name: str, fields: tuple[Field, ...]) -> list[str]:

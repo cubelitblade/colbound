@@ -22,9 +22,9 @@ def test_compound_predicates(rows: list[tuple[bool, int]]) -> None:
     large = units > units.mean()
     match = (active & large) | (~active & (units > 0))
     assert_type(active & (units > 0), cb.Expr[bool])
-    assert_type(large | active, cb.Expr[bool | None])
-    assert_type(~large, cb.Expr[bool | None])
-    assert_type(match, cb.Expr[bool | None])
+    assert_type(large | active, cb.Expr[bool | None, cb.Rows | cb.Scalar])
+    assert_type(~large, cb.Expr[bool | None, cb.Rows | cb.Scalar])
+    assert_type(match, cb.Expr[bool | None, cb.Rows | cb.Scalar])
     assert_type(sales.filter(match), cb.Frame[Sale])
     flags = sales.select(match.alias("match"), active.not_().alias("inactive"))
     assert_type(flags["match"], cb.Series[bool | None])
@@ -46,8 +46,8 @@ def test_boolean_scalars_in_both_orders(*, flag: bool) -> None:
     above = Sale.units > Sale.units.mean()
     assert_type(flag & active, cb.Expr[bool])
     assert_type(active | flag, cb.Expr[bool])
-    assert_type(flag | above, cb.Expr[bool | None])
-    assert_type(above & flag, cb.Expr[bool | None])
+    assert_type(flag | above, cb.Expr[bool | None, cb.Rows | cb.Scalar])
+    assert_type(above & flag, cb.Expr[bool | None, cb.Rows | cb.Scalar])
     actual = sales.select(
         (flag & active).alias("left_and"),
         (active & flag).alias("right_and"),

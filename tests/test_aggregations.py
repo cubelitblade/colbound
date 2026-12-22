@@ -60,12 +60,12 @@ def test_filtered_sales_and_computed_amounts() -> None:
     raw = pl.col("amount")
     assert_frame_equal(summary.raw, orders.raw.select(revenue=raw.sum(), average=raw.mean(), tax=(raw * 0.1).sum()))
     assert summary.raw.row(0) == pytest.approx((34.0, 17.0, 3.4))
-    assert_type(Sale.shop.min(), cb.Expr[str | None])
-    assert_type(Sale.paid.max(), cb.Expr[bool | None])
-    assert_type(Sale.paid.sum(), cb.Expr[int])
-    assert_type(Sale.paid.mean(), cb.Expr[float | None])
-    assert_type(Sale.paid.all(ignore_nulls=False), cb.Expr[bool])
-    assert_type((Sale.units > 1).any(), cb.Expr[bool])
+    assert_type(Sale.shop.min(), cb.Expr[str | None, cb.Scalar])
+    assert_type(Sale.paid.max(), cb.Expr[bool | None, cb.Scalar])
+    assert_type(Sale.paid.sum(), cb.Expr[int, cb.Scalar])
+    assert_type(Sale.paid.mean(), cb.Expr[float | None, cb.Scalar])
+    assert_type(Sale.paid.all(ignore_nulls=False), cb.Expr[bool, cb.Scalar])
+    assert_type((Sale.units > 1).any(), cb.Expr[bool, cb.Scalar])
     status = selected.select(
         Sale.shop.min().alias("first"),
         Sale.paid.max().alias("max_paid"),
@@ -89,6 +89,35 @@ def test_empty_summary() -> None:
     )
     assert result.raw.row(0) == (0.0, None, None, None, True, False)
     assert result.raw.dtypes == [pl.Float32, pl.Float32, pl.String, pl.Int16, pl.Boolean, pl.Boolean]
+
+
+def test_operations_preserve_scalar_results_and_broadcast_against_rows() -> None:
+    sales = Sale.DataFrame(
+        {"shop": ["A", "A", "B"], "price": [1.0, 2.0, 3.0], "units": [1, 2, 3], "paid": [True, False, True]}
+    )
+    qty = Sale.units
+    total = qty.sum()
+    mean = qty.mean()
+    rate = total / qty.len()
+    active = (total > 2) & ~Sale.paid.all()
+    assert_type(qty.count(), cb.Expr[int, cb.Scalar])
+    assert_type(qty.len(), cb.Expr[int, cb.Scalar])
+    assert_type(rate, cb.Expr[float, cb.Scalar])
+    assert_type((total + 2) * 3, cb.Expr[int, cb.Scalar])
+    assert_type(10 - total, cb.Expr[int, cb.Scalar])
+    assert_type(2 / total, cb.Expr[float, cb.Scalar])
+    assert_type(mean.is_null(), cb.Expr[bool, cb.Scalar])
+    assert_type(mean.eq_missing(rate), cb.Expr[bool, cb.Scalar])
+    assert_type(active, cb.Expr[bool, cb.Scalar])
+    assert_type(True | active, cb.Expr[bool, cb.Scalar])
+    assert_type(qty - mean, cb.Expr[float | None, cb.Rows | cb.Scalar])
+    assert_type(mean - qty, cb.Expr[float | None, cb.Rows | cb.Scalar])
+    summary = sales.group_by(Sale.shop, maintain_order=True).agg(rate.alias("rate"), active.alias("active"))
+    assert summary.raw.rows() == [("A", 1.5, True), ("B", 3.0, False)]
+    assert_type(summary.col("rate"), cb.Expr[float])
+    assert_type(summary.col("active"), cb.Expr[bool])
+    centered = sales.select((qty - mean).alias("difference"))
+    assert centered["difference"].to_list() == [-1.0, 0.0, 1.0]
 
 
 def test_aggregation_preserves_sources() -> None:

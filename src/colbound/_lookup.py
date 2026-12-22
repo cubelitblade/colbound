@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, overload
 
-from .expressions import BoundColumn, Column, Expr, Field, Plan, _OutputKey, read
+from ._fields import Field, ListType
+from .expressions import BoundColumn, Column, Expr, Plan, _OutputKey, read
 
 if TYPE_CHECKING:
     import polars as pl
@@ -13,12 +14,19 @@ if TYPE_CHECKING:
 class Series[T]:
     raw: pl.Series
     value_types: tuple[type[T], ...]
+    element_types: tuple[type, ...] = ()
 
     def to_list(self) -> list[T]:
         result: list[T] = []
         for value in self.raw.to_list():
             if not isinstance(value, self.value_types):
                 raise TypeError(f"Unexpected value type in {self.raw.name}")
+            if (
+                self.element_types
+                and isinstance(value, list)
+                and any(not isinstance(item, self.element_types) for item in value)
+            ):
+                raise TypeError(f"Unexpected list element in {self.raw.name}")
             result.append(value)
         return result
 
@@ -32,6 +40,22 @@ type _ColumnExpr = (
     | Expr[int | None]
     | Expr[bool]
     | Expr[bool | None]
+    | Expr[list[str]]
+    | Expr[list[int]]
+    | Expr[list[float]]
+    | Expr[list[float | None]]
+    | Expr[list[str | None]]
+    | Expr[list[int | None]]
+    | Expr[list[bool]]
+    | Expr[list[bool | None]]
+    | Expr[list[str] | None]
+    | Expr[list[int] | None]
+    | Expr[list[float] | None]
+    | Expr[list[float | None] | None]
+    | Expr[list[str | None] | None]
+    | Expr[list[int | None] | None]
+    | Expr[list[bool] | None]
+    | Expr[list[bool | None] | None]
 )
 
 
@@ -39,6 +63,34 @@ class FieldType[Name: str, Value](tuple[Expr[Value], Name]):
     """Static types of an expression and its literal output name."""
 
     __slots__ = ()
+
+
+class ListBatch[
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
+]:
+    """Names grouped by element type and the nullability of each list."""
+
+
+# An empty variadic tail alone lets Pyright infer Any for list names on
+# scalar batches. Seed the tuple with an empty group so typos stay invalid.
+type _NoLists = ListBatch[
+    Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never
+]
 
 
 class Batch[
@@ -50,8 +102,14 @@ class Batch[
     NullableInteger: str,
     Boolean: str,
     NullableBoolean: str,
-]:
-    """Names grouped by value type for a heterogeneous projection."""
+    *Lists,
+](tuple[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean, _NoLists, *Lists]):
+    """Group names by value type. Only mixed list projections add a ListBatch."""
+
+    # Match the tuple base in _Layout so consecutive batches can contribute
+    # different names to the same group. A variadic class alone is invariant.
+
+    __slots__ = ()
 
 
 # Match against the tuple base of FieldType. Expr is invariant in its value
@@ -65,6 +123,22 @@ type _Layout[
     NullableInteger: str,
     Boolean: str,
     NullableBoolean: str,
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
 ] = tuple[
     tuple[Expr[str], Text]
     | tuple[Expr[int], Integer]
@@ -74,7 +148,53 @@ type _Layout[
     | tuple[Expr[int | None], NullableInteger]
     | tuple[Expr[bool], Boolean]
     | tuple[Expr[bool | None], NullableBoolean]
-    | Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+    | tuple[Expr[list[str]], TextList]
+    | tuple[Expr[list[int]], IntegerList]
+    | tuple[Expr[list[float]], RealList]
+    | tuple[Expr[list[float | None]], NullableRealList]
+    | tuple[Expr[list[str | None]], NullableTextList]
+    | tuple[Expr[list[int | None]], NullableIntegerList]
+    | tuple[Expr[list[bool]], BooleanList]
+    | tuple[Expr[list[bool | None]], NullableBooleanList]
+    | tuple[Expr[list[str] | None], OptionalTextList]
+    | tuple[Expr[list[int] | None], OptionalIntegerList]
+    | tuple[Expr[list[float] | None], OptionalRealList]
+    | tuple[Expr[list[float | None] | None], OptionalNullableRealList]
+    | tuple[Expr[list[str | None] | None], OptionalNullableTextList]
+    | tuple[Expr[list[int | None] | None], OptionalNullableIntegerList]
+    | tuple[Expr[list[bool] | None], OptionalBooleanList]
+    | tuple[Expr[list[bool | None] | None], OptionalNullableBooleanList]
+    | tuple[
+        Text,
+        Integer,
+        Real,
+        NullableReal,
+        NullableText,
+        NullableInteger,
+        Boolean,
+        NullableBoolean,
+        *tuple[
+            ListBatch[
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ],
+            ...,
+        ],
+    ]
     | None,
     ...,
 ]
@@ -90,6 +210,22 @@ class _Expressions[
     NullableInteger: str,
     Boolean: str,
     NullableBoolean: str,
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
 ]:
     columns: Columns[object]
 
@@ -109,27 +245,131 @@ class _Expressions[
     def __call__(self, name: Boolean) -> Expr[bool]: ...
     @overload
     def __call__(self, name: NullableBoolean) -> Expr[bool | None]: ...
+    @overload
+    def __call__(self, name: TextList) -> Expr[list[str]]: ...
+    @overload
+    def __call__(self, name: IntegerList) -> Expr[list[int]]: ...
+    @overload
+    def __call__(self, name: RealList) -> Expr[list[float]]: ...
+    @overload
+    def __call__(self, name: NullableRealList) -> Expr[list[float | None]]: ...
+    @overload
+    def __call__(self, name: NullableTextList) -> Expr[list[str | None]]: ...
+    @overload
+    def __call__(self, name: NullableIntegerList) -> Expr[list[int | None]]: ...
+    @overload
+    def __call__(self, name: BooleanList) -> Expr[list[bool]]: ...
+    @overload
+    def __call__(self, name: NullableBooleanList) -> Expr[list[bool | None]]: ...
+    @overload
+    def __call__(self, name: OptionalTextList) -> Expr[list[str] | None]: ...
+    @overload
+    def __call__(self, name: OptionalIntegerList) -> Expr[list[int] | None]: ...
+    @overload
+    def __call__(self, name: OptionalRealList) -> Expr[list[float] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableRealList) -> Expr[list[float | None] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableTextList) -> Expr[list[str | None] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableIntegerList) -> Expr[list[int | None] | None]: ...
+    @overload
+    def __call__(self, name: OptionalBooleanList) -> Expr[list[bool] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableBooleanList) -> Expr[list[bool | None] | None]: ...
     # Keep the value type in the key too. A descriptor without a stub has
     # name Never, which by itself would match every group of names.
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, Text, str]) -> Column[Name, str]: ...
+    def __call__[Name: str, Shape](self, name: _OutputKey[Name, Text, str, Shape]) -> Column[Name, str]: ...
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, Integer, int]) -> Column[Name, int]: ...
+    def __call__[Name: str, Shape](self, name: _OutputKey[Name, Integer, int, Shape]) -> Column[Name, int]: ...
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, Real, float]) -> Column[Name, float]: ...
+    def __call__[Name: str, Shape](self, name: _OutputKey[Name, Real, float, Shape]) -> Column[Name, float]: ...
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, NullableReal, float | None]) -> Column[Name, float | None]: ...
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableReal, float | None, Shape]
+    ) -> Column[Name, float | None]: ...
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, NullableText, str | None]) -> Column[Name, str | None]: ...
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableText, str | None, Shape]
+    ) -> Column[Name, str | None]: ...
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, NullableInteger, int | None]) -> Column[Name, int | None]: ...
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableInteger, int | None, Shape]
+    ) -> Column[Name, int | None]: ...
     @overload
-    def __call__[Name: str](self, name: _OutputKey[Name, Boolean, bool]) -> Column[Name, bool]: ...
+    def __call__[Name: str, Shape](self, name: _OutputKey[Name, Boolean, bool, Shape]) -> Column[Name, bool]: ...
     @overload
-    def __call__[Name: str](
-        self, name: _OutputKey[Name, NullableBoolean, bool | None]
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableBoolean, bool | None, Shape]
     ) -> Column[Name, bool | None]: ...
-    def __call__[Value](self, name: str | _OutputKey[str, str, Value]) -> _ColumnExpr | Column[str, Value]:
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, TextList, list[str], Shape]
+    ) -> Column[Name, list[str]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, IntegerList, list[int], Shape]
+    ) -> Column[Name, list[int]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, RealList, list[float], Shape]
+    ) -> Column[Name, list[float]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableRealList, list[float | None], Shape]
+    ) -> Column[Name, list[float | None]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableTextList, list[str | None], Shape]
+    ) -> Column[Name, list[str | None]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableIntegerList, list[int | None], Shape]
+    ) -> Column[Name, list[int | None]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, BooleanList, list[bool], Shape]
+    ) -> Column[Name, list[bool]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, NullableBooleanList, list[bool | None], Shape]
+    ) -> Column[Name, list[bool | None]]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalTextList, list[str] | None, Shape]
+    ) -> Column[Name, list[str] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalIntegerList, list[int] | None, Shape]
+    ) -> Column[Name, list[int] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalRealList, list[float] | None, Shape]
+    ) -> Column[Name, list[float] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalNullableRealList, list[float | None] | None, Shape]
+    ) -> Column[Name, list[float | None] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalNullableTextList, list[str | None] | None, Shape]
+    ) -> Column[Name, list[str | None] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalNullableIntegerList, list[int | None] | None, Shape]
+    ) -> Column[Name, list[int | None] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalBooleanList, list[bool] | None, Shape]
+    ) -> Column[Name, list[bool] | None]: ...
+    @overload
+    def __call__[Name: str, Shape](
+        self, name: _OutputKey[Name, OptionalNullableBooleanList, list[bool | None] | None, Shape]
+    ) -> Column[Name, list[bool | None] | None]: ...
+    def __call__[Value, Shape](
+        self, name: str | _OutputKey[str, str, Value, Shape]
+    ) -> _ColumnExpr | Column[str, Value]:
         if isinstance(name, _OutputKey):
             return Column(read(self.columns.resolve_field(name.field)))
         return Expr(read(self.columns.field(name)))
@@ -146,6 +386,22 @@ class _SeriesLookup[
     NullableInteger: str,
     Boolean: str,
     NullableBoolean: str,
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
 ]:
     raw: pl.DataFrame
     columns: Columns[object]
@@ -168,6 +424,38 @@ class _SeriesLookup[
     def __call__(self, name: Boolean) -> Series[bool]: ...
     @overload
     def __call__(self, name: NullableBoolean) -> Series[bool | None]: ...
+    @overload
+    def __call__(self, name: TextList) -> Series[list[str]]: ...
+    @overload
+    def __call__(self, name: IntegerList) -> Series[list[int]]: ...
+    @overload
+    def __call__(self, name: RealList) -> Series[list[float]]: ...
+    @overload
+    def __call__(self, name: NullableRealList) -> Series[list[float | None]]: ...
+    @overload
+    def __call__(self, name: NullableTextList) -> Series[list[str | None]]: ...
+    @overload
+    def __call__(self, name: NullableIntegerList) -> Series[list[int | None]]: ...
+    @overload
+    def __call__(self, name: BooleanList) -> Series[list[bool]]: ...
+    @overload
+    def __call__(self, name: NullableBooleanList) -> Series[list[bool | None]]: ...
+    @overload
+    def __call__(self, name: OptionalTextList) -> Series[list[str] | None]: ...
+    @overload
+    def __call__(self, name: OptionalIntegerList) -> Series[list[int] | None]: ...
+    @overload
+    def __call__(self, name: OptionalRealList) -> Series[list[float] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableRealList) -> Series[list[float | None] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableTextList) -> Series[list[str | None] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableIntegerList) -> Series[list[int | None] | None]: ...
+    @overload
+    def __call__(self, name: OptionalBooleanList) -> Series[list[bool] | None]: ...
+    @overload
+    def __call__(self, name: OptionalNullableBooleanList) -> Series[list[bool | None] | None]: ...
     def __call__[Value](
         self, name: str | BoundColumn[Owner, Value, str]
     ) -> (
@@ -179,6 +467,22 @@ class _SeriesLookup[
         | Series[int | None]
         | Series[bool]
         | Series[bool | None]
+        | Series[list[str]]
+        | Series[list[int]]
+        | Series[list[float]]
+        | Series[list[float | None]]
+        | Series[list[str | None]]
+        | Series[list[int | None]]
+        | Series[list[bool]]
+        | Series[list[bool | None]]
+        | Series[list[str] | None]
+        | Series[list[int] | None]
+        | Series[list[float] | None]
+        | Series[list[float | None] | None]
+        | Series[list[str | None] | None]
+        | Series[list[int | None] | None]
+        | Series[list[bool] | None]
+        | Series[list[bool | None] | None]
         | Series[object]
         | Series[Value]
     ):
@@ -187,8 +491,13 @@ class _SeriesLookup[
             name = name.project()[0].name
         field = self.columns.field(name)
         value_type = field.value_type
+        elements: tuple[type, ...] = ()
+        if isinstance(value_type, ListType):
+            item = value_type.value_type
+            elements = (item, type(None)) if value_type.nullable else (item,)
+            value_type = list
         types = (value_type, type(None)) if field.nullable else (value_type,)
-        return Series[object](self.raw.get_column(name), types)
+        return Series[object](self.raw.get_column(name), types, elements)
 
 
 @dataclass(frozen=True)
@@ -222,11 +531,77 @@ class Columns[Layout]:
         NullableInteger: str = Never,
         Boolean: str = Never,
         NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
     ](
         self: Columns[
-            _Layout[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            _Layout[
+                Text,
+                Integer,
+                Real,
+                NullableReal,
+                NullableText,
+                NullableInteger,
+                Boolean,
+                NullableBoolean,
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ]
         ],
-    ) -> _Expressions[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]:
+    ) -> _Expressions[
+        Text,
+        Integer,
+        Real,
+        NullableReal,
+        NullableText,
+        NullableInteger,
+        Boolean,
+        NullableBoolean,
+        TextList,
+        IntegerList,
+        RealList,
+        NullableRealList,
+        NullableTextList,
+        NullableIntegerList,
+        BooleanList,
+        NullableBooleanList,
+        OptionalTextList,
+        OptionalIntegerList,
+        OptionalRealList,
+        OptionalNullableRealList,
+        OptionalNullableTextList,
+        OptionalNullableIntegerList,
+        OptionalBooleanList,
+        OptionalNullableBooleanList,
+    ]:
         return _Expressions(self)
 
     # Bind names from the receiver before the key can influence inference.

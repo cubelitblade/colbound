@@ -60,8 +60,8 @@ def test_comparing_with_a_nullable_mean(values: list[int]) -> None:
     df = cb.from_polars(pl.DataFrame({"units": values}, schema={"units": pl.Int64}), units)
     avg = units.mean()
     above = units > avg
-    assert_type(above, cb.Expr[bool | None])
-    assert_type(avg <= units, cb.Expr[bool | None])
+    assert_type(above, cb.Expr[bool | None, cb.Rows | cb.Scalar])
+    assert_type(avg <= units, cb.Expr[bool | None, cb.Rows | cb.Scalar])
     result = df.select(above.alias("above"), avg.eq_missing(avg).alias("same"))
     assert_type(result["above"], cb.Series[bool | None])
     assert_type(result.col("same"), cb.Expr[bool])

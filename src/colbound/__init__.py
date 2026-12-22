@@ -1,6 +1,6 @@
 """Static typing for Polars queries."""
 
-from .expressions import Column, Expr, Named, column
+from .expressions import Column, Expr, Named, Rows, Scalar, column
 from .frame import Columns, Frame, GroupBy, Series, from_polars
 from .schema import Schema, generate
 
@@ -11,6 +11,8 @@ __all__ = [
     "Frame",
     "GroupBy",
     "Named",
+    "Rows",
+    "Scalar",
     "Schema",
     "Series",
     "column",

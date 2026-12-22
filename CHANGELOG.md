@@ -6,6 +6,11 @@ Public releases use their release dates.
 
 ## Unreleased
 
+### Added
+
+- `Rows` and `Scalar` distinguish row expressions from reductions.
+- Colbound now supports single-level lists with nullable elements.
+
 ### Changed
 
 - The result frame now determines the type of a saved column.

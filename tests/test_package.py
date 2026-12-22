@@ -22,6 +22,17 @@ def test_installed_query_types() -> None:
     assert average["average"].to_list() == [1.5]
 
 
+def test_installed_list_columns() -> None:
+    items = cb.column("items", list[int | None])
+    raw = pl.DataFrame({"items": [[1, None], []]}, schema={"items": pl.List(pl.Int16)})
+    df = cb.from_polars(raw, items)
+    copy = df.col("items").to(cb.column("copy", list[int | None]))
+    result = df.select(copy)
+    assert_type(result.col(copy), cb.Column[Literal["copy"], list[int | None]])
+    assert_type(result["copy"].to_list(), list[list[int | None]])
+    assert result["copy"].to_list() == [[1, None], []]
+
+
 @cb.generate
 class Sale(cb.Schema):
     amount = cb.column(pl.Int64)
@@ -47,7 +58,7 @@ def test_installed_model_types() -> None:
 def test_installed_predicates() -> None:
     df = Sale.DataFrame({"amount": [120, 40]})
     above = Sale.amount > Sale.amount.mean()
-    assert_type(above, cb.Expr[bool | None])
+    assert_type(above, cb.Expr[bool | None, cb.Rows | cb.Scalar])
     assert_type(df.filter(above), cb.Frame[Sale])
     assert df.filter(above)[Sale.amount].to_list() == [120]
     flags = df.select((Sale.amount == 40).alias("match"), above.alias("above"))
@@ -71,6 +82,30 @@ def test_installed_aggregations() -> None:
     assert_type(summary["largest"], cb.Series[int | None])
     assert_type(summary.col("has_large_order"), cb.Expr[bool])
     assert summary.raw.row(0) == (160, 120, True)
+
+
+def add_one[Shape](value: cb.Expr[int, Shape]) -> cb.Expr[int, Shape]:
+    return value + 1
+
+
+def test_expression_shapes_through_a_helper_and_projection() -> None:
+    df = Sale.DataFrame({"amount": [120, 40]})
+    per_row = add_one(Sale.amount)
+    total = add_one(Sale.amount.sum())
+    assert_type(per_row, cb.Expr[int])
+    assert_type(total, cb.Expr[int, cb.Scalar])
+    assert_type(total.to(Sale.amount), cb.Named[Never, int, cb.Scalar])
+    named = total.alias("total")
+    assert_type(named, cb.Named[Literal["total"], int, cb.Scalar])
+    only = df.select(named)
+    assert only.raw.rows() == [(161,)]
+    assert_type(add_one(only.col(named)), cb.Expr[int])
+    mixed = df.select(per_row.alias("each"), named)
+    assert mixed.raw.rows() == [(121, 161), (41, 161)]
+    assert_type(mixed.col("total"), cb.Expr[int, cb.Rows])
+    broadcast = df.with_columns(named)
+    assert_type(broadcast.col(named) + 1, cb.Expr[int])
+    assert broadcast["total"].to_list() == [161, 161]
 
 
 def test_installed_group_by() -> None:
@@ -121,8 +156,10 @@ def test_small_projections_preserve_name_value_pairs() -> None:
 if __name__ == "__main__":
     test_package_declares_inline_types()
     test_installed_query_types()
+    test_installed_list_columns()
     test_installed_model_types()
     test_installed_predicates()
     test_installed_aggregations()
+    test_expression_shapes_through_a_helper_and_projection()
     test_installed_group_by()
     test_small_projections_preserve_name_value_pairs()

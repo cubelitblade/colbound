@@ -1,66 +1,61 @@
-"""Scalar expressions and named outputs for eager queries."""
+"""Row and scalar expressions and named outputs for eager queries."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, Literal, LiteralString, Never, TypeVar, overload
 
 import polars as pl
 
+from ._fields import Field, ListType, declare
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-type _NumberExpr = Expr[int] | Expr[float]
-type _NullableNumberExpr = Expr[int | None] | Expr[float | None]
-type _NumericExpr = _NumberExpr | _NullableNumberExpr
+
+class Rows:
+    """An expression that produces a value per row (the default)."""
+
+
+class Scalar(Rows):
+    """An expression that reduces its input to a single value per group."""
+
+
+type _NumberExpr[Shape] = Expr[int, Shape] | Expr[float, Shape]
+type _NullableNumberExpr[Shape] = Expr[int | None, Shape] | Expr[float | None, Shape]
+type _NumericExpr[Shape] = _NumberExpr[Shape] | _NullableNumberExpr[Shape]
 # Polars also compares Boolean and numeric operands with one another.
-type _ComparableNumber = _NumberExpr | Expr[bool]
-type _NullableComparableNumber = _NullableNumberExpr | Expr[bool | None]
-type _NumberOperand = float | _ComparableNumber | _NullableComparableNumber | None
-type _TextOperand = str | Expr[str] | Expr[str | None] | None
-type _Predicate = Expr[bool] | Expr[bool | None]
-type _BooleanOperand = _Predicate | bool
+type _ComparableNumber[Shape] = _NumberExpr[Shape] | Expr[bool, Shape]
+type _NullableComparableNumber[Shape] = _NullableNumberExpr[Shape] | Expr[bool | None, Shape]
+type _NumberOperand[Shape] = float | _ComparableNumber[Shape] | _NullableComparableNumber[Shape] | None
+type _TextOperand[Shape] = str | Expr[str, Shape] | Expr[str | None, Shape] | None
+type _Predicate[Shape] = Expr[bool, Shape] | Expr[bool | None, Shape]
+type _BooleanOperand[Shape] = _Predicate[Shape] | bool
 
 # Expr is invariant. Keep the constrained parameter alongside the concrete
 # cases so each implementation accepts every overload without widening to Any.
-type _ArithmeticExpr[Number: (int, float)] = _NumericExpr | Expr[Number] | Expr[Number | None]
-
-
-@dataclass(frozen=True, eq=False)
-class Field:
-    """Identify a column by declaration, even when names and dtypes coincide."""
-
-    name: str
-    dtype: pl.DataType | type
-    nullable: bool = False
-
-    @property
-    def value_type(self) -> type:
-        return self.dtype.to_python() if isinstance(self.dtype, pl.DataType) else self.dtype
-
-    def accepts(self, actual: pl.DataType) -> bool:
-        if isinstance(self.dtype, pl.DataType):
-            return self.dtype == actual
-        if self.dtype is int:
-            return actual.is_integer()
-        if self.dtype is float:
-            return actual.is_float()
-        return (self.dtype is str and actual == pl.String) or (self.dtype is bool and actual == pl.Boolean)
+type _ArithmeticExpr[Number: (int, float), Shape] = (
+    _NumericExpr[Shape] | Expr[Number, Shape] | Expr[Number | None, Shape]
+)
 
 
 @dataclass(frozen=True)
 class Plan:
     raw: pl.Expr
     inputs: tuple[Field, ...]
-    value_type: type
+    value_type: type | ListType
     nullable: bool = False
 
 
 # Arithmetic overloads and frame lookup must distinguish bool, int, float
 # and their nullable variants even when no method takes a value directly.
 _Value = TypeVar("_Value", infer_variance=False)
+# Shape is invariant too. A union with Scalar preserves Rows, but a scalar
+# expression cannot be passed where a row expression is required. A Python
+# literal contributes no shape, so the other operand defaults to Never.
+_Shape = TypeVar("_Shape", default=Rows, infer_variance=False)
 
 
 @dataclass(frozen=True, eq=False)
-class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer variance from methods.
+class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters infer variance from methods.
     """Describe a computation without executing it."""
 
     plan: Plan
@@ -89,127 +84,199 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         return Plan(operation(operand), inputs, bool, propagate_nulls and (self.plan.nullable or nullable))
 
     @overload
-    def __eq__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    def __eq__[Other = Never](
+        self: _ComparableNumber[_Shape], other: float | _ComparableNumber[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __eq__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    def __eq__[Other = Never](
+        self: _ComparableNumber[_Shape], other: _NullableComparableNumber[Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __eq__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    def __eq__[Other = Never](
+        self: _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __eq__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    def __eq__[Other = Never](self: Expr[str, _Shape], other: str | Expr[str, Other]) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __eq__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    def __eq__[Other = Never](
+        self: Expr[str, _Shape], other: Expr[str | None, Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __eq__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    def __eq__[Other = Never](
+        self: Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     # ty: ignore[incompatible-method-override]  # Polars comparisons build expressions instead of scalar bools.
-    def __eq__(self, other: object) -> _Predicate:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __eq__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:  # pyright: ignore[reportIncompatibleMethodOverride]
         return Expr(self._compare(self.plan.raw.eq, other))
 
     eq = __eq__
 
     @overload
-    def __ne__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    def __ne__[Other = Never](
+        self: _ComparableNumber[_Shape], other: float | _ComparableNumber[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __ne__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    def __ne__[Other = Never](
+        self: _ComparableNumber[_Shape], other: _NullableComparableNumber[Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __ne__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    def __ne__[Other = Never](
+        self: _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __ne__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    def __ne__[Other = Never](self: Expr[str, _Shape], other: str | Expr[str, Other]) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __ne__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    def __ne__[Other = Never](
+        self: Expr[str, _Shape], other: Expr[str | None, Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __ne__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
+    def __ne__[Other = Never](
+        self: Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     # ty: ignore[incompatible-method-override]  # Polars comparisons build expressions instead of scalar bools.
-    def __ne__(self, other: object) -> _Predicate:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def __ne__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:  # pyright: ignore[reportIncompatibleMethodOverride]
         return Expr(self._compare(self.plan.raw.ne, other))
 
     ne = __ne__
 
     @overload
-    def __lt__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    def __lt__[Other = Never](
+        self: _ComparableNumber[_Shape], other: float | _ComparableNumber[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __lt__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    def __lt__[Other = Never](
+        self: _ComparableNumber[_Shape], other: _NullableComparableNumber[Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __lt__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    def __lt__[Other = Never](
+        self: _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __lt__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    def __lt__[Other = Never](self: Expr[str, _Shape], other: str | Expr[str, Other]) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __lt__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    def __lt__[Other = Never](
+        self: Expr[str, _Shape], other: Expr[str | None, Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __lt__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
-    def __lt__(self, other: object) -> _Predicate:
+    def __lt__[Other = Never](
+        self: Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
+    def __lt__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
         return Expr(self._compare(self.plan.raw.lt, other))
 
     lt = __lt__
 
     @overload
-    def __le__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    def __le__[Other = Never](
+        self: _ComparableNumber[_Shape], other: float | _ComparableNumber[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __le__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    def __le__[Other = Never](
+        self: _ComparableNumber[_Shape], other: _NullableComparableNumber[Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __le__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    def __le__[Other = Never](
+        self: _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __le__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    def __le__[Other = Never](self: Expr[str, _Shape], other: str | Expr[str, Other]) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __le__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    def __le__[Other = Never](
+        self: Expr[str, _Shape], other: Expr[str | None, Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __le__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
-    def __le__(self, other: object) -> _Predicate:
+    def __le__[Other = Never](
+        self: Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
+    def __le__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
         return Expr(self._compare(self.plan.raw.le, other))
 
     le = __le__
 
     @overload
-    def __gt__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    def __gt__[Other = Never](
+        self: _ComparableNumber[_Shape], other: float | _ComparableNumber[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __gt__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    def __gt__[Other = Never](
+        self: _ComparableNumber[_Shape], other: _NullableComparableNumber[Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __gt__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    def __gt__[Other = Never](
+        self: _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __gt__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    def __gt__[Other = Never](self: Expr[str, _Shape], other: str | Expr[str, Other]) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __gt__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    def __gt__[Other = Never](
+        self: Expr[str, _Shape], other: Expr[str | None, Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __gt__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
-    def __gt__(self, other: object) -> _Predicate:
+    def __gt__[Other = Never](
+        self: Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
+    def __gt__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
         return Expr(self._compare(self.plan.raw.gt, other))
 
     gt = __gt__
 
     @overload
-    def __ge__(self: _ComparableNumber, other: float | _ComparableNumber) -> Expr[bool]: ...
+    def __ge__[Other = Never](
+        self: _ComparableNumber[_Shape], other: float | _ComparableNumber[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __ge__(self: _ComparableNumber, other: _NullableComparableNumber | None) -> Expr[bool | None]: ...
+    def __ge__[Other = Never](
+        self: _ComparableNumber[_Shape], other: _NullableComparableNumber[Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __ge__(self: _NullableComparableNumber, other: _NumberOperand) -> Expr[bool | None]: ...
+    def __ge__[Other = Never](
+        self: _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __ge__(self: Expr[str], other: str | Expr[str]) -> Expr[bool]: ...
+    def __ge__[Other = Never](self: Expr[str, _Shape], other: str | Expr[str, Other]) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __ge__(self: Expr[str], other: Expr[str | None] | None) -> Expr[bool | None]: ...
+    def __ge__[Other = Never](
+        self: Expr[str, _Shape], other: Expr[str | None, Other] | None
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __ge__(self: Expr[str | None], other: _TextOperand) -> Expr[bool | None]: ...
-    def __ge__(self, other: object) -> _Predicate:
+    def __ge__[Other = Never](
+        self: Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
+    def __ge__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
         return Expr(self._compare(self.plan.raw.ge, other))
 
     ge = __ge__
 
     @overload
-    def eq_missing(self: _ComparableNumber | _NullableComparableNumber, other: _NumberOperand) -> Expr[bool]: ...
+    def eq_missing[Other = Never](
+        self: _ComparableNumber[_Shape] | _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def eq_missing(self: Expr[str] | Expr[str | None], other: _TextOperand) -> Expr[bool]: ...
-    def eq_missing(self, other: object) -> Expr[bool]:
+    def eq_missing[Other = Never](
+        self: Expr[str, _Shape] | Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
+    def eq_missing[Other = Never](
+        self, other: _NumberOperand[Other] | _TextOperand[Other]
+    ) -> Expr[bool, _Shape | Other]:
         return Expr(self._compare(self.plan.raw.eq_missing, other, propagate_nulls=False))
 
     @overload
-    def ne_missing(self: _ComparableNumber | _NullableComparableNumber, other: _NumberOperand) -> Expr[bool]: ...
+    def ne_missing[Other = Never](
+        self: _ComparableNumber[_Shape] | _NullableComparableNumber[_Shape], other: _NumberOperand[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def ne_missing(self: Expr[str] | Expr[str | None], other: _TextOperand) -> Expr[bool]: ...
-    def ne_missing(self, other: object) -> Expr[bool]:
+    def ne_missing[Other = Never](
+        self: Expr[str, _Shape] | Expr[str | None, _Shape], other: _TextOperand[Other]
+    ) -> Expr[bool, _Shape | Other]: ...
+    def ne_missing[Other = Never](
+        self, other: _NumberOperand[Other] | _TextOperand[Other]
+    ) -> Expr[bool, _Shape | Other]:
         return Expr(self._compare(self.plan.raw.ne_missing, other, propagate_nulls=False))
 
-    def is_null(self) -> Expr[bool]:
+    def is_null(self) -> Expr[bool, _Shape]:
         return Expr(Plan(self.plan.raw.is_null(), self.plan.inputs, bool))
 
-    def is_not_null(self) -> Expr[bool]:
+    def is_not_null(self) -> Expr[bool, _Shape]:
         return Expr(Plan(self.plan.raw.is_not_null(), self.plan.inputs, bool))
 
     def _logical(self, operation: Callable[[pl.Expr | bool], pl.Expr], other: object) -> Plan:
@@ -232,30 +299,42 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         return Plan(operation(operand), inputs, bool, self.plan.nullable or nullable)
 
     @overload
-    def __and__(self: Expr[bool], other: bool | Expr[bool]) -> Expr[bool]: ...
+    def __and__[Other = Never](
+        self: Expr[bool, _Shape], other: bool | Expr[bool, Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __and__(self: Expr[bool], other: Expr[bool | None]) -> Expr[bool | None]: ...
+    def __and__[Other = Never](
+        self: Expr[bool, _Shape], other: Expr[bool | None, Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __and__(self: Expr[bool | None], other: _BooleanOperand) -> Expr[bool | None]: ...
-    def __and__(self, other: object) -> _Predicate:
+    def __and__[Other = Never](
+        self: Expr[bool | None, _Shape], other: _BooleanOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
+    def __and__[Other = Never](self, other: _BooleanOperand[Other]) -> _Predicate[_Shape | Other]:
         return Expr(self._logical(self.plan.raw.__and__, other))
 
     @overload
-    def __or__(self: Expr[bool], other: bool | Expr[bool]) -> Expr[bool]: ...
+    def __or__[Other = Never](
+        self: Expr[bool, _Shape], other: bool | Expr[bool, Other]
+    ) -> Expr[bool, _Shape | Other]: ...
     @overload
-    def __or__(self: Expr[bool], other: Expr[bool | None]) -> Expr[bool | None]: ...
+    def __or__[Other = Never](
+        self: Expr[bool, _Shape], other: Expr[bool | None, Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
     @overload
-    def __or__(self: Expr[bool | None], other: _BooleanOperand) -> Expr[bool | None]: ...
-    def __or__(self, other: object) -> _Predicate:
+    def __or__[Other = Never](
+        self: Expr[bool | None, _Shape], other: _BooleanOperand[Other]
+    ) -> Expr[bool | None, _Shape | Other]: ...
+    def __or__[Other = Never](self, other: _BooleanOperand[Other]) -> _Predicate[_Shape | Other]:
         return Expr(self._logical(self.plan.raw.__or__, other))
 
-    def __rand__[Boolean: (bool, bool | None)](self: Expr[Boolean], other: bool, /) -> Expr[Boolean]:
+    def __rand__[Boolean: (bool, bool | None)](self: Expr[Boolean, _Shape], other: bool, /) -> Expr[Boolean, _Shape]:
         return Expr(self._logical(self.plan.raw.__rand__, other))
 
-    def __ror__[Boolean: (bool, bool | None)](self: Expr[Boolean], other: bool, /) -> Expr[Boolean]:
+    def __ror__[Boolean: (bool, bool | None)](self: Expr[Boolean, _Shape], other: bool, /) -> Expr[Boolean, _Shape]:
         return Expr(self._logical(self.plan.raw.__ror__, other))
 
-    def __invert__[Boolean: (bool, bool | None)](self: Expr[Boolean]) -> Expr[Boolean]:
+    def __invert__[Boolean: (bool, bool | None)](self: Expr[Boolean, _Shape]) -> Expr[Boolean, _Shape]:
         if self.plan.value_type is not bool:
             raise TypeError("Expected a Boolean expression")
         return Expr(Plan(~self.plan.raw, self.plan.inputs, bool, self.plan.nullable))
@@ -292,127 +371,181 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         return Plan(operation(operand), inputs, value_type, nullable)
 
     @overload
-    def __add__[Number: (int, float)](self: Expr[int], other: Number | Expr[Number]) -> Expr[Number]: ...
+    def __add__[Number: (int, float), Other = Never](
+        self: Expr[int, _Shape], other: Number | Expr[Number, Other]
+    ) -> Expr[Number, _Shape | Other]: ...
     @overload
-    def __add__(self: Expr[float], other: float | _NumberExpr) -> Expr[float]: ...
+    def __add__[Other = Never](
+        self: Expr[float, _Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float, _Shape | Other]: ...
     @overload
-    def __add__(self: Expr[float | None], other: float | _NumberExpr) -> Expr[float | None]: ...
+    def __add__[Other = Never](
+        self: Expr[float | None, _Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __add__(self: Expr[float] | Expr[float | None], other: _NullableNumberExpr) -> Expr[float | None]: ...
+    def __add__[Other = Never](
+        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __add__[Number: (int, float)](self: Expr[int | None], other: Number | Expr[Number]) -> Expr[Number | None]: ...
+    def __add__[Number: (int, float), Other = Never](
+        self: Expr[int | None, _Shape], other: Number | Expr[Number, Other]
+    ) -> Expr[Number | None, _Shape | Other]: ...
     @overload
-    def __add__[Number: (int, float)](
-        self: Expr[int] | Expr[int | None], other: Expr[Number | None]
-    ) -> Expr[Number | None]: ...
-    def __add__[Number: (int, float)](self, other: float | _ArithmeticExpr[Number]) -> _ArithmeticExpr[Number]:
+    def __add__[Number: (int, float), Other = Never](
+        self: Expr[int, _Shape] | Expr[int | None, _Shape], other: Expr[Number | None, Other]
+    ) -> Expr[Number | None, _Shape | Other]: ...
+    def __add__[Number: (int, float), Other = Never](
+        self, other: float | _ArithmeticExpr[Number, Other]
+    ) -> _ArithmeticExpr[Number, _Shape | Other]:
         return Expr(self._arithmetic(self.plan.raw.__add__, other))
 
     @overload
-    def __sub__[Number: (int, float)](self: Expr[int], other: Number | Expr[Number]) -> Expr[Number]: ...
+    def __sub__[Number: (int, float), Other = Never](
+        self: Expr[int, _Shape], other: Number | Expr[Number, Other]
+    ) -> Expr[Number, _Shape | Other]: ...
     @overload
-    def __sub__(self: Expr[float], other: float | _NumberExpr) -> Expr[float]: ...
+    def __sub__[Other = Never](
+        self: Expr[float, _Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float, _Shape | Other]: ...
     @overload
-    def __sub__(self: Expr[float | None], other: float | _NumberExpr) -> Expr[float | None]: ...
+    def __sub__[Other = Never](
+        self: Expr[float | None, _Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __sub__(self: Expr[float] | Expr[float | None], other: _NullableNumberExpr) -> Expr[float | None]: ...
+    def __sub__[Other = Never](
+        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __sub__[Number: (int, float)](self: Expr[int | None], other: Number | Expr[Number]) -> Expr[Number | None]: ...
+    def __sub__[Number: (int, float), Other = Never](
+        self: Expr[int | None, _Shape], other: Number | Expr[Number, Other]
+    ) -> Expr[Number | None, _Shape | Other]: ...
     @overload
-    def __sub__[Number: (int, float)](
-        self: Expr[int] | Expr[int | None], other: Expr[Number | None]
-    ) -> Expr[Number | None]: ...
-    def __sub__[Number: (int, float)](self, other: float | _ArithmeticExpr[Number]) -> _ArithmeticExpr[Number]:
+    def __sub__[Number: (int, float), Other = Never](
+        self: Expr[int, _Shape] | Expr[int | None, _Shape], other: Expr[Number | None, Other]
+    ) -> Expr[Number | None, _Shape | Other]: ...
+    def __sub__[Number: (int, float), Other = Never](
+        self, other: float | _ArithmeticExpr[Number, Other]
+    ) -> _ArithmeticExpr[Number, _Shape | Other]:
         return Expr(self._arithmetic(self.plan.raw.__sub__, other))
 
     @overload
-    def __mul__[Number: (int, float)](self: Expr[int], other: Number | Expr[Number]) -> Expr[Number]: ...
+    def __mul__[Number: (int, float), Other = Never](
+        self: Expr[int, _Shape], other: Number | Expr[Number, Other]
+    ) -> Expr[Number, _Shape | Other]: ...
     @overload
-    def __mul__(self: Expr[float], other: float | _NumberExpr) -> Expr[float]: ...
+    def __mul__[Other = Never](
+        self: Expr[float, _Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float, _Shape | Other]: ...
     @overload
-    def __mul__(self: Expr[float | None], other: float | _NumberExpr) -> Expr[float | None]: ...
+    def __mul__[Other = Never](
+        self: Expr[float | None, _Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __mul__(self: Expr[float] | Expr[float | None], other: _NullableNumberExpr) -> Expr[float | None]: ...
+    def __mul__[Other = Never](
+        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __mul__[Number: (int, float)](self: Expr[int | None], other: Number | Expr[Number]) -> Expr[Number | None]: ...
+    def __mul__[Number: (int, float), Other = Never](
+        self: Expr[int | None, _Shape], other: Number | Expr[Number, Other]
+    ) -> Expr[Number | None, _Shape | Other]: ...
     @overload
-    def __mul__[Number: (int, float)](
-        self: Expr[int] | Expr[int | None], other: Expr[Number | None]
-    ) -> Expr[Number | None]: ...
-    def __mul__[Number: (int, float)](self, other: float | _ArithmeticExpr[Number]) -> _ArithmeticExpr[Number]:
+    def __mul__[Number: (int, float), Other = Never](
+        self: Expr[int, _Shape] | Expr[int | None, _Shape], other: Expr[Number | None, Other]
+    ) -> Expr[Number | None, _Shape | Other]: ...
+    def __mul__[Number: (int, float), Other = Never](
+        self, other: float | _ArithmeticExpr[Number, Other]
+    ) -> _ArithmeticExpr[Number, _Shape | Other]:
         return Expr(self._arithmetic(self.plan.raw.__mul__, other))
 
     @overload
-    def __truediv__(self: _NumberExpr, other: float | _NumberExpr) -> Expr[float]: ...
+    def __truediv__[Other = Never](
+        self: _NumberExpr[_Shape], other: float | _NumberExpr[Other]
+    ) -> Expr[float, _Shape | Other]: ...
     @overload
-    def __truediv__(self: _NullableNumberExpr, other: float | _NumericExpr) -> Expr[float | None]: ...
+    def __truediv__[Other = Never](
+        self: _NullableNumberExpr[_Shape], other: float | _NumericExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
     @overload
-    def __truediv__(self: _NumberExpr, other: _NullableNumberExpr) -> Expr[float | None]: ...
-    def __truediv__(self, other: float | _NumericExpr) -> Expr[float] | Expr[float | None]:
+    def __truediv__[Other = Never](
+        self: _NumberExpr[_Shape], other: _NullableNumberExpr[Other]
+    ) -> Expr[float | None, _Shape | Other]: ...
+    def __truediv__[Other = Never](
+        self, other: float | _NumericExpr[Other]
+    ) -> Expr[float, _Shape | Other] | Expr[float | None, _Shape | Other]:
         return Expr(self._arithmetic(self.plan.raw.__truediv__, other, division=True))
 
     @overload
-    def __radd__[Number: (int, float)](self: Expr[int], other: Number) -> Expr[Number]: ...
+    def __radd__[Number: (int, float)](self: Expr[int, _Shape], other: Number) -> Expr[Number, _Shape]: ...
     @overload
-    def __radd__(self: Expr[float], other: float) -> Expr[float]: ...
+    def __radd__(self: Expr[float, _Shape], other: float) -> Expr[float, _Shape]: ...
     @overload
-    def __radd__(self: Expr[float | None], other: float) -> Expr[float | None]: ...
+    def __radd__(self: Expr[float | None, _Shape], other: float) -> Expr[float | None, _Shape]: ...
     @overload
-    def __radd__[Number: (int, float)](self: Expr[int | None], other: Number) -> Expr[Number | None]: ...
-    def __radd__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number]:
+    def __radd__[Number: (int, float)](
+        self: Expr[int | None, _Shape], other: Number
+    ) -> Expr[Number | None, _Shape]: ...
+    def __radd__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number, _Shape]:
         return Expr(self._arithmetic(self.plan.raw.__radd__, other))
 
     @overload
-    def __rsub__[Number: (int, float)](self: Expr[int], other: Number) -> Expr[Number]: ...
+    def __rsub__[Number: (int, float)](self: Expr[int, _Shape], other: Number) -> Expr[Number, _Shape]: ...
     @overload
-    def __rsub__(self: Expr[float], other: float) -> Expr[float]: ...
+    def __rsub__(self: Expr[float, _Shape], other: float) -> Expr[float, _Shape]: ...
     @overload
-    def __rsub__(self: Expr[float | None], other: float) -> Expr[float | None]: ...
+    def __rsub__(self: Expr[float | None, _Shape], other: float) -> Expr[float | None, _Shape]: ...
     @overload
-    def __rsub__[Number: (int, float)](self: Expr[int | None], other: Number) -> Expr[Number | None]: ...
-    def __rsub__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number]:
+    def __rsub__[Number: (int, float)](
+        self: Expr[int | None, _Shape], other: Number
+    ) -> Expr[Number | None, _Shape]: ...
+    def __rsub__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number, _Shape]:
         return Expr(self._arithmetic(self.plan.raw.__rsub__, other))
 
     @overload
-    def __rmul__[Number: (int, float)](self: Expr[int], other: Number) -> Expr[Number]: ...
+    def __rmul__[Number: (int, float)](self: Expr[int, _Shape], other: Number) -> Expr[Number, _Shape]: ...
     @overload
-    def __rmul__(self: Expr[float], other: float) -> Expr[float]: ...
+    def __rmul__(self: Expr[float, _Shape], other: float) -> Expr[float, _Shape]: ...
     @overload
-    def __rmul__(self: Expr[float | None], other: float) -> Expr[float | None]: ...
+    def __rmul__(self: Expr[float | None, _Shape], other: float) -> Expr[float | None, _Shape]: ...
     @overload
-    def __rmul__[Number: (int, float)](self: Expr[int | None], other: Number) -> Expr[Number | None]: ...
-    def __rmul__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number]:
+    def __rmul__[Number: (int, float)](
+        self: Expr[int | None, _Shape], other: Number
+    ) -> Expr[Number | None, _Shape]: ...
+    def __rmul__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number, _Shape]:
         return Expr(self._arithmetic(self.plan.raw.__rmul__, other))
 
     @overload
-    def __rtruediv__(self: _NumberExpr, other: float) -> Expr[float]: ...
+    def __rtruediv__(self: _NumberExpr[_Shape], other: float) -> Expr[float, _Shape]: ...
     @overload
-    def __rtruediv__(self: _NullableNumberExpr, other: float) -> Expr[float | None]: ...
-    def __rtruediv__(self, other: float) -> Expr[float] | Expr[float | None]:
+    def __rtruediv__(self: _NullableNumberExpr[_Shape], other: float) -> Expr[float | None, _Shape]: ...
+    def __rtruediv__(self, other: float) -> Expr[float, _Shape] | Expr[float | None, _Shape]:
         return Expr(self._arithmetic(self.plan.raw.__rtruediv__, other, division=True))
 
-    def to[Name: str](self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]) -> Named[Name, _Value]:
+    def to[Name: str](
+        self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]
+    ) -> Named[Name, _Value, _Shape]:
         field, _ = target.project()
-        if field.value_type is not self.plan.value_type or field.nullable != self.plan.nullable:
+        if field.value_type != self.plan.value_type or field.nullable != self.plan.nullable:
             raise TypeError(f"Incompatible output: {field.name}")
         return Named(self, field)
 
     @overload
-    def sum(self: _Predicate) -> Expr[int]: ...
+    def sum(self: _Predicate[_Shape]) -> Expr[int, Scalar]: ...
     @overload
-    def sum[Number: (int, float)](self: Expr[Number] | Expr[Number | None]) -> Expr[Number]: ...
-    def sum[Number: (int, float)](self: _Predicate | Expr[Number] | Expr[Number | None]) -> Expr[int] | Expr[Number]:
+    def sum[Number: (int, float)](self: Expr[Number, _Shape] | Expr[Number | None, _Shape]) -> Expr[Number, Scalar]: ...
+    def sum[Number: (int, float)](
+        self: _Predicate[_Shape] | Expr[Number, _Shape] | Expr[Number | None, _Shape],
+    ) -> Expr[int, Scalar] | Expr[Number, Scalar]:
         # Polars counts true values for Boolean inputs and returns zero for empty sums.
         value_type = float if self.plan.value_type is float else int
         return Expr(Plan(self.plan.raw.sum(), self.plan.inputs, value_type))
 
-    def min(self) -> Expr[_Value | None]:
+    def min(self) -> Expr[_Value | None, Scalar]:
         return Expr(Plan(self.plan.raw.min(), self.plan.inputs, self.plan.value_type, nullable=True))
 
-    def max(self) -> Expr[_Value | None]:
+    def max(self) -> Expr[_Value | None, Scalar]:
         return Expr(Plan(self.plan.raw.max(), self.plan.inputs, self.plan.value_type, nullable=True))
 
-    def mean(self: _NumericExpr | _Predicate) -> Expr[float | None]:
+    def mean(self: _NumericExpr[_Shape] | _Predicate[_Shape]) -> Expr[float | None, Scalar]:
         """Compute the arithmetic mean.
 
         Returns:
@@ -420,7 +553,7 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         """
         return Expr(Plan(self.plan.raw.mean(), self.plan.inputs, float, nullable=True))
 
-    def count(self) -> Expr[int]:
+    def count(self) -> Expr[int, Scalar]:
         """Count non-null values.
 
         Returns:
@@ -428,7 +561,7 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         """
         return Expr(Plan(self.plan.raw.count(), self.plan.inputs, int))
 
-    def len(self) -> Expr[int]:
+    def len(self) -> Expr[int, Scalar]:
         """Count all values.
 
         Returns:
@@ -437,30 +570,30 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
         return Expr(Plan(self.plan.raw.len(), self.plan.inputs, int))
 
     @overload
-    def all(self: Expr[bool], *, ignore_nulls: bool = True) -> Expr[bool]: ...
+    def all(self: Expr[bool, _Shape], *, ignore_nulls: bool = True) -> Expr[bool, Scalar]: ...
     @overload
-    def all(self: Expr[bool | None], *, ignore_nulls: Literal[True] = True) -> Expr[bool]: ...
+    def all(self: Expr[bool | None, _Shape], *, ignore_nulls: Literal[True] = True) -> Expr[bool, Scalar]: ...
     @overload
-    def all(self: Expr[bool | None], *, ignore_nulls: Literal[False]) -> Expr[bool | None]: ...
+    def all(self: Expr[bool | None, _Shape], *, ignore_nulls: Literal[False]) -> Expr[bool | None, Scalar]: ...
     @overload
-    def all(self: Expr[bool | None], *, ignore_nulls: bool) -> _Predicate: ...
-    def all(self, *, ignore_nulls: bool = True) -> _Predicate:
+    def all(self: Expr[bool | None, _Shape], *, ignore_nulls: bool) -> _Predicate[Scalar]: ...
+    def all(self, *, ignore_nulls: bool = True) -> _Predicate[Scalar]:
         raw = self.plan.raw.all(ignore_nulls=ignore_nulls)
         return Expr(Plan(raw, self.plan.inputs, bool, nullable=self.plan.nullable and not ignore_nulls))
 
     @overload
-    def any(self: Expr[bool], *, ignore_nulls: bool = True) -> Expr[bool]: ...
+    def any(self: Expr[bool, _Shape], *, ignore_nulls: bool = True) -> Expr[bool, Scalar]: ...
     @overload
-    def any(self: Expr[bool | None], *, ignore_nulls: Literal[True] = True) -> Expr[bool]: ...
+    def any(self: Expr[bool | None, _Shape], *, ignore_nulls: Literal[True] = True) -> Expr[bool, Scalar]: ...
     @overload
-    def any(self: Expr[bool | None], *, ignore_nulls: Literal[False]) -> Expr[bool | None]: ...
+    def any(self: Expr[bool | None, _Shape], *, ignore_nulls: Literal[False]) -> Expr[bool | None, Scalar]: ...
     @overload
-    def any(self: Expr[bool | None], *, ignore_nulls: bool) -> _Predicate: ...
-    def any(self, *, ignore_nulls: bool = True) -> _Predicate:
+    def any(self: Expr[bool | None, _Shape], *, ignore_nulls: bool) -> _Predicate[Scalar]: ...
+    def any(self, *, ignore_nulls: bool = True) -> _Predicate[Scalar]:
         raw = self.plan.raw.any(ignore_nulls=ignore_nulls)
         return Expr(Plan(raw, self.plan.inputs, bool, nullable=self.plan.nullable and not ignore_nulls))
 
-    def alias[Name: LiteralString](self, name: Name) -> Named[Name, _Value]:
+    def alias[Name: LiteralString](self, name: Name) -> Named[Name, _Value, _Shape]:
         """Name the computation.
 
         Returns:
@@ -485,14 +618,14 @@ class BoundColumn[Owner, Value, Name: str = Never](_Reference[Value]):
 class Descriptor[Value]:
     """Bind one field identity per declaration, shared by all attribute reads."""
 
-    def __init__(self, dtype: pl.DataType) -> None:
+    def __init__(self, dtype: object) -> None:
         self.dtype = dtype
         self.field: Field | None = None
 
     def __set_name__(self, owner: type, name: str) -> None:
         if self.field is not None:
             raise ValueError(f"Reused column descriptor: {owner.__name__}.{name}")
-        self.field = Field(name, self.dtype)
+        self.field = declare(name, self.dtype)
 
     def __get__[Owner](self, instance: Owner | None, owner: type[Owner]) -> BoundColumn[Owner, Value]:
         if self.field is None:
@@ -501,15 +634,15 @@ class Descriptor[Value]:
 
 
 @dataclass(frozen=True)
-class _OutputKey[Name: str, Allowed: str, Value]:
+class _OutputKey[Name: str, Allowed: str, Value, Shape]:
     """Capture the exact name while checking it against a frame's names for this value type."""
 
-    expr: Expr[Value]
+    expr: Expr[Value, Shape]
     field: Field
 
 
 @dataclass(frozen=True)
-class Named[Name: str, Value](_OutputKey[Name, Name, Value]):
+class Named[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]):
     """Evaluate with select() or read the materialized column with col()."""
 
     @property
@@ -524,6 +657,7 @@ def read(field: Field) -> Plan:
     return Plan(pl.col(field.name), (field,), field.value_type, field.nullable)
 
 
+type _ListItem = str | int | float | bool | None
 type _Integer = pl.Int8 | pl.Int16 | pl.Int32 | pl.Int64 | pl.UInt8 | pl.UInt16 | pl.UInt32 | pl.UInt64
 
 
@@ -543,10 +677,16 @@ def column[Name: LiteralString](name: Name, dtype: type[pl.Float32 | pl.Float64]
 def column(name: type[pl.Boolean], /) -> Descriptor[bool]: ...
 @overload
 def column[Name: LiteralString](name: Name, dtype: type[pl.Boolean]) -> Column[Name, bool]: ...
-def column(
-    name: str | type[pl.DataType], dtype: type[pl.DataType] | None = None
+@overload
+def column[Item: _ListItem](name: type[list[Item]], /) -> Descriptor[list[Item]]: ...
+@overload
+def column[Name: LiteralString, Item: _ListItem](name: Name, dtype: type[list[Item]]) -> Column[Name, list[Item]]: ...
+def column[Item: _ListItem](
+    name: type[pl.DataType | list[Item]] | str, dtype: type[pl.DataType | list[Item]] | None = None
 ) -> (
-    Descriptor[str]
+    Descriptor[list[Item]]
+    | Column[str, list[Item]]
+    | Descriptor[str]
     | Descriptor[int]
     | Descriptor[float]
     | Descriptor[bool]
@@ -566,7 +706,7 @@ def column(
     if isinstance(name, str):
         if dtype is None:
             raise TypeError("Specify a dtype after the column name")
-        return Column(read(Field(name, dtype())))
+        return Column(read(declare(name, dtype)))
     if dtype is not None:
         raise TypeError("Expected a single dtype")
-    return Descriptor(name())
+    return Descriptor(name)

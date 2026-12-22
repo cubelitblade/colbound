@@ -38,6 +38,43 @@ You can also use `Sale.DataFrame(raw)` to validate an existing Polars DataFrame.
 The column names, order, and Polars data types must match the declaration exactly.
 Validation leaves the data unchanged.
 
+## List columns
+
+Use `cb.column(list[T])` to declare a single-level list. Elements can be strings, integers, floats, or Booleans.
+You can also allow null elements.
+
+```python
+class Parcel(cb.Schema):
+    labels = cb.column(list[str])
+    weights = cb.column(list[float | None])
+
+
+parcels = Parcel.DataFrame({"labels": [["A"], []], "weights": [[1.5, None], []]})
+weights = parcels[Parcel.weights].to_list()  # list[list[float | None]]
+saved = Parcel.weights.alias("measurements")
+result = parcels.select(saved)
+result.col(saved)  # Column, an Expr subclass that preserves the name and list[float | None] type
+result["measurements"].to_list()  # [[1.5, None], []]
+```
+
+With annotations or dictionary declarations, the list itself can also be null.
+For example, `cb.Schema({"ids": list[int] | None})` allows a missing list but requires every element to be an integer.
+Each value in the table represents one row. All four declarations accept an empty list (`[]`).
+
+| Declaration | Accepts `[None]` | Accepts `None` |
+| --- | --- | --- |
+| `list[int]` | No | No |
+| `list[int \| None]` | Yes | No |
+| `list[int] \| None` | No | Yes |
+| `list[int \| None] \| None` | Yes | Yes |
+
+Existing integer and floating-point elements retain their original precision. To specify a precise element type,
+use an annotation such as `Annotated[list[int | None], pl.List(pl.Int16)]`. When importing all-null data from
+a Polars DataFrame, specify the element type in Polars to avoid inferring `List(Null)`.
+
+For list columns, `count()` counts non-null lists and `len()` counts rows. Polars 2.0.0 and 2.1.0 raise an exception
+when you call `min()` or `max()` on `List(Int16)`. Polars 2.2.0 supports both operations.
+
 ## Read saved results
 
 Name a calculation with `alias()`, then pass the named expression to the result frame's `col()` method.
@@ -100,6 +137,33 @@ multi_orders = summary["multi_orders"].to_list()  # [1]
 - On Boolean expressions, `all()` and `any()` ignore nulls by default.
   If all values are null or the frame is empty, `all()` returns true and `any()` returns false.
   With `ignore_nulls=False`, either operation returns null if the known values do not determine the result.
+
+## Preserve expression types in helper functions
+
+`cb.Expr[int]` is shorthand for `cb.Expr[int, cb.Rows]`. It produces one integer per row.
+A reduction such as `sum()` produces one value for the entire frame or one per group.
+The sum of an integer column has type `cb.Expr[int, cb.Scalar]`.
+A generic type parameter lets a helper accept both shapes and preserve the input shape in its return type.
+
+```python
+import colbound as cb
+
+
+def add_one[Shape](value: cb.Expr[int, Shape]) -> cb.Expr[int, Shape]:
+    return value + 1
+
+
+per_order = add_one(Sale.quantity)  # Expr[int, Rows]
+adjusted = add_one(Sale.quantity.sum())  # Expr[int, Scalar]
+result = df.select(per_order.alias("each"), adjusted.alias("total"))
+result["each"].to_list()  # [3, 2]
+result["total"].to_list()  # [4, 4]
+result.col("total")  # Expr[int, Rows]
+```
+
+Selecting `adjusted` alone produces one row. When you select it alongside a row expression,
+Polars broadcasts the aggregate value to every row. Columns read back from the result frame participate
+in subsequent calculations as row expressions.
 
 ## Group and aggregate data
 
