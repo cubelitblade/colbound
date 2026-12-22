@@ -58,6 +58,56 @@ Python's `and`, `or`, and `not` try to evaluate the truth of the entire expressi
 Boolean constants can appear on either side of a binary operator. If a Python variable has type `bool | None`,
 handle the `None` case first.
 
+## Summarize data
+
+Call aggregation methods on columns or expressions inside `select()`. Selecting only aggregate expressions
+produces a single summary row.
+
+```python
+orders = df.filter(Sale.quantity > 0)
+summary = orders.select(
+    Sale.amount.sum().alias("revenue"),
+    Sale.amount.mean().alias("average"),
+    (Sale.quantity >= 2).sum().alias("multi_orders"),
+)
+revenue = summary["revenue"].to_list()  # [160]
+average = summary["average"].to_list()  # [80.0]
+multi_orders = summary["multi_orders"].to_list()  # [1]
+```
+
+- `len()` counts all rows. `count()` counts non-null values. On a Boolean column, `sum()` counts true values.
+- For an empty frame or an all-null column, `sum()` returns zero and `min()`, `max()`, and `mean()` return null.
+- On Boolean expressions, `all()` and `any()` ignore nulls by default.
+  If all values are null or the frame is empty, `all()` returns true and `any()` returns false.
+  With `ignore_nulls=False`, either operation returns null if the known values do not determine the result.
+
+## Group and aggregate data
+
+Pass one or more grouping keys to `group_by()` and name each output in `agg()`. The result contains only
+the grouping keys and aggregate columns. You can filter it or use it in further calculations.
+
+```python
+by_shop = df.group_by(Sale.shop.alias("shop"), maintain_order=True)
+totals = by_shop.agg(
+    Sale.amount.sum().alias("revenue"),
+    Sale.quantity.mean().alias("avg_qty"),
+    (Sale.quantity > 1).any().alias("has_multi"),
+)
+popular = totals.filter(lambda col: (col("revenue") > 100) & col("has_multi"))
+shops = popular["shop"].to_list()  # ["A"]
+```
+
+In a `filter()` callback, both `col("revenue")` and `col["revenue"]` return a column expression for the current frame.
+We recommend parentheses for better column name completion in editors.
+
+You can group directly by `Sale.shop`. The example uses an alias so type checkers recognize `"shop"` in the
+result even without generated stubs. You can add a second key such as `(Sale.quantity > 1).alias("multi")`.
+
+Polars chooses the group order by default. Set `maintain_order=True` to return groups in the order they first
+appear in the input. Calling `by_shop.agg()` with no arguments returns only the keys for each group.
+
+Each aggregate must produce a single value per group. Use native Polars to collect individual values into lists.
+
 ## Optional column name inference
 
 Run these commands from the project root. The generator searches recursively for marked models and writes
@@ -147,6 +197,7 @@ continue to accept ordinary mappings.
 ## Current limitations
 
 - After `select()`, read results by column name. A projection drops the full input model.
+  Without stubs, `df.select(Sale.shop.alias("shop"))` preserves the name for the type checker.
 - Type checkers can catch direct reads or selections of fields from unrelated models.
   Colbound also checks field origins at runtime when evaluating expressions.
 - `with_columns()` currently only adds columns. Use native Polars to replace an existing column.

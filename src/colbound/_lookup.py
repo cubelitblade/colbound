@@ -204,3 +204,4 @@ class Columns[Layout]:
 
     # Bind names from the receiver before the key can influence inference.
     __getitem__ = _lookup
+    __call__ = _lookup

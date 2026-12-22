@@ -120,6 +120,74 @@ assert flags_df.filter(False & left).raw.is_empty()
 assert flags_df.filter(right | True).raw.height == 9
 """
 
+AGGREGATES = """
+price = Sale.price
+assert_type(price.sum(), cb.Expr[float])
+assert_type(price.mean(), cb.Expr[float | None])
+assert_type(Stock.reserved.sum(), cb.Expr[int])
+assert_type(Stock.reserved.min(), cb.Expr[int | None])
+assert_type(Rates["code"].max(), cb.Expr[str | None])
+totals = df.select(
+    price.len().alias("rows"),
+    price.count().alias("present"),
+    price.sum().alias("total"),
+    price.mean().alias("average"),
+    price.min().alias("low"),
+    price.max().alias("high"),
+)
+assert totals.raw.row(0) == (1, 0, 0.0, None, None, None)
+assert totals.raw.dtypes == [pl.UInt32, pl.UInt32, pl.Float32, pl.Float32, pl.Float32, pl.Float32]
+assert_type(totals["total"], cb.Series[float])
+assert_type(totals["low"], cb.Series[float | None])
+assert_type(left.sum(), cb.Expr[int])
+assert_type(left.mean(), cb.Expr[float | None])
+assert_type(left.all(), cb.Expr[bool])
+assert_type(left.any(ignore_nulls=True), cb.Expr[bool])
+assert_type(left.all(ignore_nulls=False), cb.Expr[bool | None])
+assert_type(left.any(ignore_nulls=False), cb.Expr[bool | None])
+for value in (True, False, None):
+    sample = Flags.DataFrame({"left": [value, None], "right": [None, None]})
+    reduced = sample.select(
+        left.all().alias("all_known"),
+        left.any().alias("any_known"),
+        left.all(ignore_nulls=False).alias("all_strict"),
+        left.any(ignore_nulls=False).alias("any_strict"),
+    )
+    assert_type(reduced["all_known"], cb.Series[bool])
+    assert_type(reduced["any_strict"], cb.Series[bool | None])
+    assert reduced.raw.row(0) == (
+        value is not False, value is True, False if value is False else None, True if value is True else None
+    )
+"""
+
+GROUPED = """
+sales = Sale.DataFrame({
+    "shop": ["B", "A", "B"], "units": [1, 3, 2], "price": [1.5, None, 2.5], "enabled": [True, False, True],
+})
+groups = sales.group_by(Sale.shop, maintain_order=True)
+shops = groups.agg()
+assert_type(shops["shop"], cb.Series[str])
+assert shops["shop"].to_list() == ["B", "A"]
+summary = groups.agg(
+    Sale.price.mean().alias("avg"), Sale.units.sum().alias("total"),
+    Sale.price.count().alias("known"), Sale.price.len().alias("rows"),
+)
+assert_type(summary["shop"], cb.Series[str])
+assert_type(summary.col("avg"), cb.Expr[float | None])
+assert_type(summary["total"], cb.Series[int])
+assert summary.raw.rows() == [("B", 2.0, 3, 2, 2), ("A", None, 3, 0, 1)]
+assert summary.filter(lambda c: c["avg"].is_null())["shop"].to_list() == ["A"]
+known = summary.filter(lambda col: assert_type(col("avg"), cb.Expr[float | None]).is_not_null())
+assert known["shop"].to_list() == ["B"]
+by_flag = flags_df.group_by(Flags.left, maintain_order=True).agg(
+    Flags.right.all(ignore_nulls=False).alias("all_right"),
+    Flags.right.any(ignore_nulls=False).alias("any_right"),
+)
+assert_type(by_flag["left"], cb.Series[bool | None])
+assert_type(by_flag["any_right"], cb.Series[bool | None])
+assert by_flag.raw.rows() == [(True, False, True), (False, False, True), (None, False, True)]
+"""
+
 RUNTIME_ONLY = """
 try:
     df.select(Store.shop)
@@ -136,7 +204,8 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     subprocess.run([sys.executable, "-m", "colbound.stubgen", "models"], check=True)
     generate("models", check=True)
     query = Path("query.py")
-    query.write_text(QUERY + RUNTIME_ONLY, encoding="utf-8")
+    valid = QUERY + AGGREGATES + GROUPED
+    query.write_text(valid + RUNTIME_ONLY, encoding="utf-8")
     subprocess.run([sys.executable, query], check=True)
     errors = [
         'df.col("tax")',
@@ -161,8 +230,25 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "1 & Sale.enabled",
         "~Sale.shop",
         "Flags.left | None",
+        "Sale.shop.sum()",
+        "Sale.shop.mean()",
+        "Sale.units.all()",
+        "Sale.price.any()",
+        "Flags.left.all(False)",
+        "wrong_total: cb.Expr[float] = Flags.left.sum()",
+        "wrong_flag: cb.Expr[bool] = Flags.right.any(ignore_nulls=False)",
+        "sales.group_by()",
+        "sales.group_by(Store.shop)",
+        "groups.agg(Sale.units)",
+        "groups.agg(Sale.price.mean())",
+        'summary["units"]',
+        'summary.col("typo")',
+        'summary.filter(lambda col: col("typo") > 0)',
+        'summary.filter(lambda col: col("units") > 0)',
+        "summary[Sale.enabled]",
+        'shops["total"]',
     ]
-    _check_types(query, QUERY, errors)
+    _check_types(query, valid, errors)
 
 
 def _check_types(query: Path, valid: str, errors: list[str]) -> None:

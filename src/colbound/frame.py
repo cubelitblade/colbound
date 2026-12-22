@@ -10,15 +10,18 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     import polars as pl
+    from polars.dataframe.group_by import GroupBy as PolarsGroupBy
 
 
-__all__ = ["Columns", "FieldType", "Frame", "Input", "Series", "from_polars"]
+__all__ = ["Columns", "FieldType", "Frame", "GroupBy", "Input", "Series", "from_polars"]
 
 
 class _Projectable(Protocol):
     def project(self) -> tuple[Field, Plan]: ...
 
 
+# Require an argument without enumerating positions or overlapping agg()'s key-only result.
+type _NonEmpty[T] = tuple[T, *tuple[T, ...]]
 type _Output[Owner, Name: str, Value] = Column[Name, Value] | Named[Name, Value] | BoundColumn[Owner, Value, Name]
 type _Outputs[
     Owner,
@@ -59,6 +62,24 @@ type Input[
     | Column[Boolean, bool]
     | Column[NullableBoolean, bool | None]
 )
+
+
+def _resolve_outputs(
+    columns: Columns[object], outputs: Sequence[_Projectable], existing: tuple[Field, ...] = ()
+) -> tuple[list[pl.Expr], tuple[Field, ...]]:
+    fields = list(existing)
+    names = {field.name for field in fields}
+    exprs: list[pl.Expr] = []
+    for output in outputs:
+        if not hasattr(output, "project"):
+            raise TypeError("Expected a column or a named expression. Use .alias() to name a computation.")
+        field, plan = output.project()
+        if field.name in names:
+            raise ValueError(f"Duplicate output: {field.name}")
+        names.add(field.name)
+        fields.append(field)
+        exprs.append(columns.resolve(plan).alias(field.name))
+    return exprs, tuple(fields)
 
 
 def _validate(raw: pl.DataFrame, fields: tuple[Field, ...]) -> None:
@@ -141,18 +162,36 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     def _project(self, outputs: Sequence[_Projectable], *, keep: bool) -> tuple[pl.DataFrame, tuple[Field, ...]]:
         if not outputs:
             raise ValueError("Expected at least one output")
-        fields = list(self.columns.fields) if keep else []
-        names = {field.name for field in fields}
-        exprs: list[pl.Expr] = []
-        for output in outputs:
-            field, plan = output.project()
-            if field.name in names:
-                raise ValueError(f"Duplicate output: {field.name}")
-            names.add(field.name)
-            fields.append(field)
-            exprs.append(self.columns.resolve(plan).alias(field.name))
+        exprs, fields = _resolve_outputs(self.columns, outputs, self.columns.fields if keep else ())
         raw = self.raw.with_columns(exprs) if keep else self.raw.select(exprs)
-        return raw, tuple(fields)
+        return raw, fields
+
+    @overload
+    def group_by[Name: str, Value](
+        self, *by: *_NonEmpty[_Output[Owner, Name, Value]], maintain_order: bool = False
+    ) -> GroupBy[FieldType[Name, Value]]: ...
+    @overload
+    def group_by[
+        Text: str = Never,
+        Integer: str = Never,
+        Real: str = Never,
+        NullableReal: str = Never,
+        NullableText: str = Never,
+        NullableInteger: str = Never,
+        Boolean: str = Never,
+        NullableBoolean: str = Never,
+    ](
+        self,
+        *by: *_NonEmpty[
+            _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+        ],
+        maintain_order: bool = False,
+    ) -> GroupBy[Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]]: ...
+    def group_by(self, *by: _Projectable, maintain_order: bool = False) -> _Grouping:
+        if not by:
+            raise ValueError("Expected at least one grouping key")
+        keys, fields = _resolve_outputs(self.columns, by)
+        return GroupBy[object](self.raw.group_by(*keys, maintain_order=maintain_order), self.columns, fields)
 
     # Keep small projections explicit. Larger calls group names by value
     # type to avoid a union that grows with the number of outputs.
@@ -247,6 +286,72 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     def with_columns(self, *outputs: _Projectable) -> _View[Owner, object]:
         raw, fields = self._project(outputs, keep=True)
         return type(self)(raw, Columns(fields))
+
+
+type _Aggregates[
+    Text: str,
+    Integer: str,
+    Real: str,
+    NullableReal: str,
+    NullableText: str,
+    NullableInteger: str,
+    Boolean: str,
+    NullableBoolean: str,
+] = (
+    Named[Text, str]
+    | Named[Integer, int]
+    | Named[Real, float]
+    | Named[NullableReal, float | None]
+    | Named[NullableText, str | None]
+    | Named[NullableInteger, int | None]
+    | Named[Boolean, bool]
+    | Named[NullableBoolean, bool | None]
+)
+
+
+@dataclass(frozen=True)
+class _Grouping:
+    _groups: PolarsGroupBy
+    _columns: Columns[object]
+    _keys: tuple[Field, ...]
+
+
+class GroupBy[Keys](_Grouping):
+    """Resolve aggregates against the input and preserve the grouping keys in the output."""
+
+    @overload
+    def agg(self) -> Frame[None, Keys]: ...
+    @overload
+    def agg[Name: str, Value](
+        self, *aggs: *_NonEmpty[Named[Name, Value]]
+    ) -> Frame[None, Keys, FieldType[Name, Value]]: ...
+    @overload
+    def agg[
+        Text: str = Never,
+        Integer: str = Never,
+        Real: str = Never,
+        NullableReal: str = Never,
+        NullableText: str = Never,
+        NullableInteger: str = Never,
+        Boolean: str = Never,
+        NullableBoolean: str = Never,
+    ](
+        self,
+        *aggs: *_NonEmpty[
+            _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+        ],
+    ) -> Frame[
+        None, Keys, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+    ]: ...
+    def agg(self, *aggs: _Projectable) -> _View[None, object]:
+        exprs, fields = _resolve_outputs(self._columns, aggs, self._keys)
+        result = self._groups.agg(*exprs)
+        # In a group, Polars collects row expressions into lists. A scalar
+        # result can also be a calculation over several aggregates.
+        for name, dtype in result.schema.items():
+            if dtype.is_nested():
+                raise TypeError(f"{name} produced a list. Use a scalar aggregation such as sum() or mean().")
+        return Frame[None](result, Columns(fields))
 
 
 @overload

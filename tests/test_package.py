@@ -55,6 +55,32 @@ def test_installed_predicates() -> None:
     assert flags.filter(selected | False)["above"].to_list() == [True]
 
 
+def test_installed_aggregations() -> None:
+    df = Sale.DataFrame({"amount": [120, 40]})
+    amount = Sale.amount
+    summary = df.select(
+        amount.sum().alias("total"),
+        amount.max().alias("largest"),
+        (amount > 50).any().alias("has_large_order"),
+    )
+    assert_type(summary["total"], cb.Series[int])
+    assert_type(summary["largest"], cb.Series[int | None])
+    assert_type(summary.col("has_large_order"), cb.Expr[bool])
+    assert summary.raw.row(0) == (160, 120, True)
+
+
+def test_installed_group_by() -> None:
+    df = Sale.DataFrame({"amount": [120, 40, 80]})
+    grouped = df.group_by((Sale.amount > 50).alias("large"), maintain_order=True)
+    assert_type(grouped, cb.GroupBy[FieldType[Literal["large"], bool]])
+    summary = grouped.agg(Sale.amount.sum().alias("total"))
+    assert_type(summary["large"], cb.Series[bool])
+    assert_type(summary.col("total"), cb.Expr[int])
+    assert summary.raw.rows() == [(True, 200), (False, 40)]
+    large = summary.filter(lambda col: col("large") & (assert_type(col("total"), cb.Expr[int]) > 100))
+    assert large.raw.rows() == [(True, 200)]
+
+
 type Tax = FieldType[Literal["tax"], float]
 type Twice = FieldType[Literal["twice"], int]
 type Fee = FieldType[Literal["fee"], float]
@@ -87,4 +113,6 @@ if __name__ == "__main__":
     test_installed_query_types()
     test_installed_model_types()
     test_installed_predicates()
+    test_installed_aggregations()
+    test_installed_group_by()
     test_small_projections_preserve_name_value_pairs()

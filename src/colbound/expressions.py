@@ -1,7 +1,7 @@
 """Scalar expressions and named outputs for eager queries."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, LiteralString, Never, TypeVar, overload
+from typing import TYPE_CHECKING, Generic, Literal, LiteralString, Never, TypeVar, overload
 
 import polars as pl
 
@@ -397,13 +397,68 @@ class Expr(Generic[_Value]):  # ruff: ignore[UP046]  # Inline parameters infer v
             raise TypeError(f"Incompatible output: {field.name}")
         return Named(self, field)
 
-    def mean(self: Expr[int] | Expr[float]) -> Expr[float | None]:
+    @overload
+    def sum(self: _Predicate) -> Expr[int]: ...
+    @overload
+    def sum[Number: (int, float)](self: Expr[Number] | Expr[Number | None]) -> Expr[Number]: ...
+    def sum[Number: (int, float)](self: _Predicate | Expr[Number] | Expr[Number | None]) -> Expr[int] | Expr[Number]:
+        # Polars counts true values for Boolean inputs and returns zero for empty sums.
+        value_type = float if self.plan.value_type is float else int
+        return Expr(Plan(self.plan.raw.sum(), self.plan.inputs, value_type))
+
+    def min(self) -> Expr[_Value | None]:
+        return Expr(Plan(self.plan.raw.min(), self.plan.inputs, self.plan.value_type, nullable=True))
+
+    def max(self) -> Expr[_Value | None]:
+        return Expr(Plan(self.plan.raw.max(), self.plan.inputs, self.plan.value_type, nullable=True))
+
+    def mean(self: _NumericExpr | _Predicate) -> Expr[float | None]:
         """Compute the arithmetic mean.
 
         Returns:
-            A floating-point expression that yields null on empty input.
+            A floating-point expression that yields null on empty or all-null input.
         """
         return Expr(Plan(self.plan.raw.mean(), self.plan.inputs, float, nullable=True))
+
+    def count(self) -> Expr[int]:
+        """Count non-null values.
+
+        Returns:
+            The number of values excluding nulls.
+        """
+        return Expr(Plan(self.plan.raw.count(), self.plan.inputs, int))
+
+    def len(self) -> Expr[int]:
+        """Count all values.
+
+        Returns:
+            The number of values including nulls.
+        """
+        return Expr(Plan(self.plan.raw.len(), self.plan.inputs, int))
+
+    @overload
+    def all(self: Expr[bool], *, ignore_nulls: bool = True) -> Expr[bool]: ...
+    @overload
+    def all(self: Expr[bool | None], *, ignore_nulls: Literal[True] = True) -> Expr[bool]: ...
+    @overload
+    def all(self: Expr[bool | None], *, ignore_nulls: Literal[False]) -> Expr[bool | None]: ...
+    @overload
+    def all(self: Expr[bool | None], *, ignore_nulls: bool) -> _Predicate: ...
+    def all(self, *, ignore_nulls: bool = True) -> _Predicate:
+        raw = self.plan.raw.all(ignore_nulls=ignore_nulls)
+        return Expr(Plan(raw, self.plan.inputs, bool, nullable=self.plan.nullable and not ignore_nulls))
+
+    @overload
+    def any(self: Expr[bool], *, ignore_nulls: bool = True) -> Expr[bool]: ...
+    @overload
+    def any(self: Expr[bool | None], *, ignore_nulls: Literal[True] = True) -> Expr[bool]: ...
+    @overload
+    def any(self: Expr[bool | None], *, ignore_nulls: Literal[False]) -> Expr[bool | None]: ...
+    @overload
+    def any(self: Expr[bool | None], *, ignore_nulls: bool) -> _Predicate: ...
+    def any(self, *, ignore_nulls: bool = True) -> _Predicate:
+        raw = self.plan.raw.any(ignore_nulls=ignore_nulls)
+        return Expr(Plan(raw, self.plan.inputs, bool, nullable=self.plan.nullable and not ignore_nulls))
 
     def alias[Name: LiteralString](self, name: Name) -> Named[Name, _Value]:
         """Name the computation.

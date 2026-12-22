@@ -6,6 +6,11 @@ Public releases use their release dates.
 
 ## Unreleased
 
+### Added
+
+- Compute summaries in `select()` and aggregate by one or more keys with `group_by().agg()`.
+- Look up columns with `col("name")` in a filter callback.
+
 ## 0.1.0.dev2 - 2026-12-22
 
 ### Added
