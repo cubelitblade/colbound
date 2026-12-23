@@ -1,6 +1,6 @@
 [project]
 name = "colbound"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 description = "Static typing for Polars queries"
 readme = "README.md"
 requires-python = ">=3.15"

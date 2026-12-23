@@ -6,6 +6,8 @@ Public releases use their release dates.
 
 ## Unreleased
 
+## 0.1.0.dev1 - 2026-12-22
+
 ### Added
 
 - Declare a model with `cb.Schema`, build a frame from a mapping, or validate an existing Polars DataFrame.
