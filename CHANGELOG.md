@@ -6,6 +6,8 @@ Public releases use their release dates.
 
 ## Unreleased
 
+## 0.1.0.dev3 - 2026-12-22
+
 ### Added
 
 - Compute summaries in `select()` and aggregate by one or more keys with `group_by().agg()`.
