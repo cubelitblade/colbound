@@ -10,10 +10,13 @@ Public releases use their release dates.
 
 - `Rows` and `Scalar` distinguish row expressions from reductions.
 - Colbound now supports single-level lists with nullable elements.
+- `agg()` can collect individual values into a list for each group alongside scalar aggregates.
+  You can also call `implode()` to collect a list explicitly.
 
 ### Changed
 
-- The result frame now determines the type of a saved column.
+- The result frame now determines the type of a saved column. The same expression can produce a single value
+  per row in a projection and a list per group in an aggregation.
 
 ### Removed
 

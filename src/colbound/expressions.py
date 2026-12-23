@@ -520,9 +520,19 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def __rtruediv__(self, other: float) -> Expr[float, _Shape] | Expr[float | None, _Shape]:
         return Expr(self._arithmetic(self.plan.raw.__rtruediv__, other, division=True))
 
+    # A descriptor's missing literal name would match even an empty
+    # group of names. Keep its model and shape until the frame is known.
+    @overload
+    def to[Owner](
+        self, target: BoundColumn[Owner, _Value, Never]
+    ) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
+    @overload
     def to[Name: str](
         self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]
-    ) -> Named[Name, _Value, _Shape]:
+    ) -> Named[Name, _Value, _Shape]: ...
+    def to[Name: str](
+        self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]
+    ) -> Named[str, _Value, _Shape]:
         field, _ = target.project()
         if field.value_type != self.plan.value_type or field.nullable != self.plan.nullable:
             raise TypeError(f"Incompatible output: {field.name}")
@@ -552,6 +562,20 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
             A floating-point expression that yields null on empty or all-null input.
         """
         return Expr(Plan(self.plan.raw.mean(), self.plan.inputs, float, nullable=True))
+
+    def implode[Item: _ListItem](self: Expr[Item, _Shape]) -> Expr[list[Item], Scalar]:
+        """Collect values in order, retaining null elements.
+
+        Returns:
+            A single list for the input or for each group.
+
+        Raises:
+            TypeError: If the result would contain nested lists.
+        """
+        item = self.plan.value_type
+        if isinstance(item, ListType):
+            raise TypeError("Nested lists are not supported")
+        return Expr(Plan(self.plan.raw.implode(), self.plan.inputs, ListType(item, self.plan.nullable)))
 
     def count(self) -> Expr[int, Scalar]:
         """Count non-null values.
@@ -602,6 +626,12 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         return Named(self, Field(name, self.plan.value_type, self.plan.nullable))
 
 
+class _Implicit[Owner, Shape](str):
+    """Type-only marker for an ungenerated descriptor target."""
+
+    __slots__ = ()
+
+
 class _Reference[Value](Expr[Value]):
     def project(self) -> tuple[Field, Plan]:
         return self.plan.inputs[0], self.plan
@@ -634,11 +664,17 @@ class Descriptor[Value]:
 
 
 @dataclass(frozen=True)
-class _OutputKey[Name: str, Allowed: str, Value, Shape]:
-    """Capture the exact name while checking it against a frame's names for this value type."""
+class _Candidate[Name: str, Single: str, Many: str, Value, Shape]:
+    """Check membership against two groups when a name could denote both."""
 
     expr: Expr[Value, Shape]
     field: Field
+
+
+class _OutputKey[Name: str, Allowed: str, Value, Shape](_Candidate[Name, Allowed, Allowed, Value, Shape]):
+    """Support a single group of names for ordinary lookups."""
+
+    __slots__ = ()
 
 
 @dataclass(frozen=True)

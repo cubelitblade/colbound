@@ -111,8 +111,6 @@ def test_mixed_batches_and_group_keys() -> None:
     assert_type(grouped["labels"], cb.Series[list[str]])
     assert_type(grouped["present"], cb.Series[int])
     assert grouped.raw.rows() == [(["A"], 1, 1)]
-    with pytest.raises(TypeError, match="produced a list"):
-        df.group_by(qty).agg(saved)
 
 
 @pytest.mark.parametrize("rows", [[], [[1, 2], [3]], [[]]])

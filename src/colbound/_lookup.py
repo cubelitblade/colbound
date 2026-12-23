@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, overload
 
 from ._fields import Field, ListType
-from .expressions import BoundColumn, Column, Expr, Plan, _OutputKey, read
+from .expressions import BoundColumn, Column, Expr, Plan, Rows, _Candidate, _OutputKey, read
 
 if TYPE_CHECKING:
     import polars as pl
@@ -200,6 +200,13 @@ type _Layout[
 ]
 
 
+# A grouped row expression and an explicit list expression can both
+# identify a stored list. Look up its value type on the receiving frame.
+type _ListKey[Name: str, Allowed: str, Item, Shape] = (
+    _OutputKey[Name, Allowed, Item, Rows] | _OutputKey[Name, Allowed, list[Item], Shape]
+)
+
+
 @dataclass(frozen=True)
 class _Expressions[
     Text: str,
@@ -277,8 +284,40 @@ class _Expressions[
     def __call__(self, name: OptionalBooleanList) -> Expr[list[bool] | None]: ...
     @overload
     def __call__(self, name: OptionalNullableBooleanList) -> Expr[list[bool | None] | None]: ...
-    # Keep the value type in the key too. A descriptor without a stub has
-    # name Never, which by itself would match every group of names.
+    # Two ungenerated targets can share a model, input type and shape.
+    # Check for both possible stored types before choosing either one.
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, Text, TextList, str, Rows]
+    ) -> Column[Name, str] | Column[Name, list[str]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, Integer, IntegerList, int, Rows]
+    ) -> Column[Name, int] | Column[Name, list[int]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, Real, RealList, float, Rows]
+    ) -> Column[Name, float] | Column[Name, list[float]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, NullableReal, NullableRealList, float | None, Rows]
+    ) -> Column[Name, float | None] | Column[Name, list[float | None]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, NullableText, NullableTextList, str | None, Rows]
+    ) -> Column[Name, str | None] | Column[Name, list[str | None]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, NullableInteger, NullableIntegerList, int | None, Rows]
+    ) -> Column[Name, int | None] | Column[Name, list[int | None]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, Boolean, BooleanList, bool, Rows]
+    ) -> Column[Name, bool] | Column[Name, list[bool]]: ...
+    @overload
+    def __call__[Name: str](
+        self, name: _Candidate[Name, NullableBoolean, NullableBooleanList, bool | None, Rows]
+    ) -> Column[Name, bool | None] | Column[Name, list[bool | None]]: ...
     @overload
     def __call__[Name: str, Shape](self, name: _OutputKey[Name, Text, str, Shape]) -> Column[Name, str]: ...
     @overload
@@ -304,36 +343,30 @@ class _Expressions[
         self, name: _OutputKey[Name, NullableBoolean, bool | None, Shape]
     ) -> Column[Name, bool | None]: ...
     @overload
-    def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, TextList, list[str], Shape]
-    ) -> Column[Name, list[str]]: ...
+    def __call__[Name: str, Shape](self, name: _ListKey[Name, TextList, str, Shape]) -> Column[Name, list[str]]: ...
+    @overload
+    def __call__[Name: str, Shape](self, name: _ListKey[Name, IntegerList, int, Shape]) -> Column[Name, list[int]]: ...
+    @overload
+    def __call__[Name: str, Shape](self, name: _ListKey[Name, RealList, float, Shape]) -> Column[Name, list[float]]: ...
     @overload
     def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, IntegerList, list[int], Shape]
-    ) -> Column[Name, list[int]]: ...
-    @overload
-    def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, RealList, list[float], Shape]
-    ) -> Column[Name, list[float]]: ...
-    @overload
-    def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, NullableRealList, list[float | None], Shape]
+        self, name: _ListKey[Name, NullableRealList, float | None, Shape]
     ) -> Column[Name, list[float | None]]: ...
     @overload
     def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, NullableTextList, list[str | None], Shape]
+        self, name: _ListKey[Name, NullableTextList, str | None, Shape]
     ) -> Column[Name, list[str | None]]: ...
     @overload
     def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, NullableIntegerList, list[int | None], Shape]
+        self, name: _ListKey[Name, NullableIntegerList, int | None, Shape]
     ) -> Column[Name, list[int | None]]: ...
     @overload
     def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, BooleanList, list[bool], Shape]
+        self, name: _ListKey[Name, BooleanList, bool, Shape]
     ) -> Column[Name, list[bool]]: ...
     @overload
     def __call__[Name: str, Shape](
-        self, name: _OutputKey[Name, NullableBooleanList, list[bool | None], Shape]
+        self, name: _ListKey[Name, NullableBooleanList, bool | None, Shape]
     ) -> Column[Name, list[bool | None]]: ...
     @overload
     def __call__[Name: str, Shape](
@@ -368,10 +401,14 @@ class _Expressions[
         self, name: _OutputKey[Name, OptionalNullableBooleanList, list[bool | None] | None, Shape]
     ) -> Column[Name, list[bool | None] | None]: ...
     def __call__[Value, Shape](
-        self, name: str | _OutputKey[str, str, Value, Shape]
-    ) -> _ColumnExpr | Column[str, Value]:
-        if isinstance(name, _OutputKey):
-            return Column(read(self.columns.resolve_field(name.field)))
+        self,
+        name: str
+        | _OutputKey[str, str, Value, Shape]
+        | _ListKey[str, str, Value, Shape]
+        | _Candidate[str, str, str, Value, Shape],
+    ) -> _ColumnExpr | Column[str, Value] | Column[str, list[Value]]:
+        if isinstance(name, _Candidate):
+            return Column(read(self.columns.resolve_field(name.field, stored_output=True)))
         return Expr(read(self.columns.field(name)))
 
 
@@ -510,9 +547,9 @@ class Columns[Layout]:
                 return field
         raise KeyError(name)
 
-    def resolve_field(self, field: Field) -> Field:
+    def resolve_field(self, field: Field, *, stored_output: bool = False) -> Field:
         stored = self.field(field.name)
-        if stored is not field:
+        if stored is not field and not (stored_output and stored.collected_from is field):
             raise ValueError(f"Unrelated column: {field.name}")
         return stored
 

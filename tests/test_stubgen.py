@@ -190,6 +190,29 @@ assert_type(summary["shop"], cb.Series[str])
 assert_type(summary.col("avg"), cb.Expr[float | None])
 assert_type(summary["total"], cb.Series[int])
 assert summary.raw.rows() == [("B", 2.0, 3, 2, 2), ("A", None, 3, 0, 1)]
+price_target = Sale.price.to(Sale.price)
+by_price = groups.agg(price_target)
+assert_type(by_price.col(price_target).is_not_null(), cb.Expr[bool])
+assert_type(by_price.select(by_price.col(price_target))["price"], cb.Series[list[float | None]])
+assert by_price["price"].to_list() == [[1.5, 2.5], [None]]
+detail = Sale.price.alias("detail")
+explicit = Sale.price.implode().alias("explicit")
+assert_type(Sale.price.implode(), cb.Expr[list[float | None], cb.Scalar])
+collected = groups.agg(detail, explicit, Sale.price.sum().alias("sum"), Sale.enabled.alias("flags"))
+assert_type(collected["detail"], cb.Series[list[float | None]])
+assert_type(collected["explicit"], cb.Series[list[float | None]])
+assert_type(collected["flags"], cb.Series[list[bool]])
+assert_type(collected["sum"], cb.Series[float])
+assert collected["detail"].to_list() == collected["explicit"].to_list() == [[1.5, 2.5], [None]]
+assert collected.select(collected.col(detail))["detail"].to_list() == [[1.5, 2.5], [None]]
+assert sales.select(explicit)["explicit"].to_list() == [[1.5, None, 2.5]]
+empty = Sale.DataFrame(sales.raw.head(0))
+assert empty.select(explicit)["explicit"].to_list() == [[]]
+assert empty.group_by(Sale.shop).agg(detail, explicit).raw.schema == pl.Schema({
+    "shop": pl.String, "detail": pl.List(pl.Float32), "explicit": pl.List(pl.Float32),
+})
+assert empty.group_by(Sale.shop).agg(detail).raw.is_empty()
+
 assert summary.filter(lambda c: c["avg"].is_null())["shop"].to_list() == ["A"]
 known = summary.filter(lambda col: assert_type(col("avg"), cb.Expr[float | None]).is_not_null())
 assert known["shop"].to_list() == ["B"]
@@ -227,6 +250,18 @@ assert tags["tag ids"].to_list() == [[1, None]]
 """
 
 RUNTIME_ONLY = """
+try:
+    parcels.group_by(Parcel.labels).agg(Parcel.weights.alias("nested"))
+except TypeError as exc:
+    assert "nested list" in str(exc)
+else:
+    raise AssertionError("Nested list accepted")
+try:
+    Parcel.weights.implode()
+except TypeError as exc:
+    assert "Nested lists" in str(exc)
+else:
+    raise AssertionError("Nested implode accepted")
 try:
     df.select(Store.shop)
 except ValueError:
@@ -294,6 +329,13 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "sales.group_by()",
         "sales.group_by(Store.shop)",
         "groups.agg(Sale.units)",
+        'collected.col("detail").mean()',
+        "collected.col(detail).sum()",
+        'collected.col("flags").any()',
+        'parcels.group_by(Parcel.labels).agg(Parcel.weights.alias("nested"))',
+        "Parcel.weights.implode()",
+        'wrong_detail: cb.Series[float | None] = collected["detail"]',
+        'wrong_explicit: cb.Series[list[list[float | None]]] = collected["explicit"]',
         "groups.agg(Sale.price.mean())",
         'summary["units"]',
         'summary.col("typo")',
@@ -373,6 +415,11 @@ taxed = df.with_columns((Sale.amount * 0.1).alias("tax"))
 assert_type(taxed[Sale.amount], cb.Series[int])
 assert_type(taxed["tax"], cb.Series[float])
 only = df.select(Sale.amount)
+detail = Sale.quantity.to(Sale.quantity)
+subtotal = Sale.amount.sum().to(Sale.amount)
+grouped = df.group_by(Sale.shop).agg(detail, subtotal)
+assert_type(grouped.col(subtotal).sum(), cb.Expr[int, cb.Scalar])
+assert grouped.select(grouped.col(detail), grouped.col(subtotal)).raw.rows() == [([2], 120)]
 mixed = df.select(Sale.amount, (Sale.quantity * 2).alias("boxes"))
 assert_type(mixed["boxes"], cb.Series[int])
 tax = (Sale.amount * 0.1).alias("tax")
@@ -396,6 +443,8 @@ assert taxed["tax"].to_list() == [12.0]
 """
 
 ENHANCED = """
+assert_type(grouped.col(detail), cb.Column[Literal["quantity"], list[int]])
+assert_type(grouped.col(subtotal), cb.Column[Literal["amount"], int])
 assert_type(df.col("quantity"), cb.Expr[int])
 assert_type(taxed["amount"], cb.Series[int])
 assert_type(only["amount"], cb.Series[int])
@@ -411,6 +460,11 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
     query = Path("query.py")
     invalid = [
         "df[Other.amount]",
+        "grouped.col(detail).sum()",
+        "grouped.col(detail).implode()",
+        'grouped.col("typo")',
+        "grouped.filter(lambda col: col(detail) > 1)",
+        "only.col(detail)",
         "df.select(Other.amount)",
         "df.with_columns(tax, Other.amount)",
         "df.select(tax, Other.amount, boxes)",

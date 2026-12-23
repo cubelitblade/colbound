@@ -58,6 +58,7 @@ class Field:
     name: str
     dtype: pl.DataType | type | ListType
     nullable: bool = False
+    collected_from: Field | None = None
 
     @property
     def value_type(self) -> type | ListType:

@@ -3,14 +3,15 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 
+import polars as pl
+
 from ._fields import Field, ListType
 from ._lookup import Batch, Columns, FieldType, ListBatch, Series, _Expressions, _Layout, _SeriesLookup
-from .expressions import BoundColumn, Column, Expr, Named, Plan, Rows, Scalar, _Predicate
+from .expressions import BoundColumn, Column, Expr, Named, Plan, Rows, Scalar, _ListItem, _Predicate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    import polars as pl
     from polars.dataframe.group_by import GroupBy as PolarsGroupBy
 
 
@@ -770,15 +771,69 @@ type _Aggregates[
     Boolean: str,
     NullableBoolean: str,
 ] = (
-    _NamedOutput[Text, str]
-    | _NamedOutput[Integer, int]
-    | _NamedOutput[Real, float]
-    | _NamedOutput[NullableReal, float | None]
-    | _NamedOutput[NullableText, str | None]
-    | _NamedOutput[NullableInteger, int | None]
-    | _NamedOutput[Boolean, bool]
-    | _NamedOutput[NullableBoolean, bool | None]
+    Named[Text, str, Scalar]
+    | Named[Integer, int, Scalar]
+    | Named[Real, float, Scalar]
+    | Named[NullableReal, float | None, Scalar]
+    | Named[NullableText, str | None, Scalar]
+    | Named[NullableInteger, int | None, Scalar]
+    | Named[Boolean, bool, Scalar]
+    | Named[NullableBoolean, bool | None, Scalar]
 )
+
+
+type _ThreeOrMore[T] = tuple[T, T, T, *tuple[T, ...]]
+
+type _Collected[Name: str, Item] = Named[Name, Item, Rows] | Named[Name, list[Item], Scalar]
+
+
+type _ListAggregates[
+    TextList: str,
+    IntegerList: str,
+    RealList: str,
+    NullableRealList: str,
+    NullableTextList: str,
+    NullableIntegerList: str,
+    BooleanList: str,
+    NullableBooleanList: str,
+    OptionalTextList: str,
+    OptionalIntegerList: str,
+    OptionalRealList: str,
+    OptionalNullableRealList: str,
+    OptionalNullableTextList: str,
+    OptionalNullableIntegerList: str,
+    OptionalBooleanList: str,
+    OptionalNullableBooleanList: str,
+] = (
+    _Collected[TextList, str]
+    | _Collected[IntegerList, int]
+    | _Collected[RealList, float]
+    | _Collected[NullableRealList, float | None]
+    | _Collected[NullableTextList, str | None]
+    | _Collected[NullableIntegerList, int | None]
+    | _Collected[BooleanList, bool]
+    | _Collected[NullableBooleanList, bool | None]
+    | Named[OptionalTextList, list[str] | None, Scalar]
+    | Named[OptionalIntegerList, list[int] | None, Scalar]
+    | Named[OptionalRealList, list[float] | None, Scalar]
+    | Named[OptionalNullableRealList, list[float | None] | None, Scalar]
+    | Named[OptionalNullableTextList, list[str | None] | None, Scalar]
+    | Named[OptionalNullableIntegerList, list[int | None] | None, Scalar]
+    | Named[OptionalBooleanList, list[bool] | None, Scalar]
+    | Named[OptionalNullableBooleanList, list[bool | None] | None, Scalar]
+)
+
+
+def _grouped_field(field: Field, dtype: pl.DataType) -> Field:
+    # Polars determines whether a computation collected its inputs. Preserve
+    # declaration identity separately so the original row plan cannot read a list.
+    if isinstance(field.dtype, ListType):
+        if isinstance(dtype, pl.List) and isinstance(dtype.inner, pl.List):
+            raise TypeError(f"{field.name} produced a nested list")
+        return field
+    if isinstance(dtype, pl.List):
+        return Field(field.name, ListType(field.dtype, field.nullable), collected_from=field)
+    return field
 
 
 @dataclass(frozen=True)
@@ -793,10 +848,32 @@ class GroupBy[*Keys](_Grouping):
 
     @overload
     def agg(self) -> Frame[None, *Keys]: ...
+    # Disjoint arities let checkers distribute a conditional row or scalar
+    # over the overloads instead of recording its name in both groups.
     @overload
     def agg[Name: str, Value](
-        self, *aggs: *_NonEmpty[_NamedOutput[Name, Value]]
+        self, output: Named[Name, Value, Scalar], /
     ) -> Frame[None, *Keys, FieldType[Name, Value]]: ...
+    @overload
+    def agg[Name: str, Item: _ListItem](
+        self, output: Named[Name, Item, Rows], /
+    ) -> Frame[None, *Keys, FieldType[Name, list[Item]]]: ...
+    @overload
+    def agg[First: str, Left: _ListItem, Second: str, Right: _ListItem](
+        self, first: Named[First, Left, Rows], second: Named[Second, Right, Rows], /
+    ) -> Frame[None, *Keys, FieldType[First, list[Left]], FieldType[Second, list[Right]]]: ...
+    @overload
+    def agg[First: str, Left: _ListItem, Second: str, Right](
+        self, first: Named[First, Left, Rows], second: Named[Second, Right, Scalar], /
+    ) -> Frame[None, *Keys, FieldType[First, list[Left]], FieldType[Second, Right]]: ...
+    @overload
+    def agg[First: str, Left, Second: str, Right: _ListItem](
+        self, first: Named[First, Left, Scalar], second: Named[Second, Right, Rows], /
+    ) -> Frame[None, *Keys, FieldType[First, Left], FieldType[Second, list[Right]]]: ...
+    @overload
+    def agg[First: str, Left, Second: str, Right](
+        self, first: Named[First, Left, Scalar], second: Named[Second, Right, Scalar], /
+    ) -> Frame[None, *Keys, FieldType[First, Left], FieldType[Second, Right]]: ...
     @overload
     def agg[
         Text: str = Never,
@@ -809,23 +886,102 @@ class GroupBy[*Keys](_Grouping):
         NullableBoolean: str = Never,
     ](
         self,
-        *aggs: *_NonEmpty[
+        *aggs: *_ThreeOrMore[
             _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
         None, *Keys, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
     ]: ...
+    @overload
+    def agg[
+        Text: str = Never,
+        Integer: str = Never,
+        Real: str = Never,
+        NullableReal: str = Never,
+        NullableText: str = Never,
+        NullableInteger: str = Never,
+        Boolean: str = Never,
+        NullableBoolean: str = Never,
+        TextList: str = Never,
+        IntegerList: str = Never,
+        RealList: str = Never,
+        NullableRealList: str = Never,
+        NullableTextList: str = Never,
+        NullableIntegerList: str = Never,
+        BooleanList: str = Never,
+        NullableBooleanList: str = Never,
+        OptionalTextList: str = Never,
+        OptionalIntegerList: str = Never,
+        OptionalRealList: str = Never,
+        OptionalNullableRealList: str = Never,
+        OptionalNullableTextList: str = Never,
+        OptionalNullableIntegerList: str = Never,
+        OptionalBooleanList: str = Never,
+        OptionalNullableBooleanList: str = Never,
+    ](
+        self,
+        *aggs: *_ThreeOrMore[
+            _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            | _ListAggregates[
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ]
+        ],
+    ) -> Frame[
+        None,
+        *Keys,
+        Batch[
+            Text,
+            Integer,
+            Real,
+            NullableReal,
+            NullableText,
+            NullableInteger,
+            Boolean,
+            NullableBoolean,
+            *tuple[
+                ListBatch[
+                    TextList,
+                    IntegerList,
+                    RealList,
+                    NullableRealList,
+                    NullableTextList,
+                    NullableIntegerList,
+                    BooleanList,
+                    NullableBooleanList,
+                    OptionalTextList,
+                    OptionalIntegerList,
+                    OptionalRealList,
+                    OptionalNullableRealList,
+                    OptionalNullableTextList,
+                    OptionalNullableIntegerList,
+                    OptionalBooleanList,
+                    OptionalNullableBooleanList,
+                ],
+                ...,
+            ],
+        ],
+    ]: ...
     def agg(self, *aggs: _Projectable) -> _View[None, object]:
         exprs, fields = _resolve_outputs(self._columns, aggs, self._keys)
         result = self._groups.agg(*exprs)
-        # In a group, Polars collects row expressions into lists. A scalar
-        # result can also be a calculation over several aggregates.
         schema = result.schema
-        for field in fields[len(self._keys) :]:
-            dtype = schema[field.name]
-            if dtype.is_nested() and not (isinstance(field.dtype, ListType) and field.accepts(dtype)):
-                raise TypeError(f"{field.name} produced a list. Use a scalar aggregation such as sum() or mean().")
-        return Frame[None](result, Columns(fields))
+        outputs = tuple(_grouped_field(field, schema[field.name]) for field in fields[len(self._keys) :])
+        return Frame[None](result, Columns(self._keys + outputs))
 
 
 @overload

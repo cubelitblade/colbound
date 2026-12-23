@@ -190,7 +190,56 @@ result even without generated stubs. You can add a second key such as `(Sale.qua
 Polars chooses the group order by default. Set `maintain_order=True` to return groups in the order they first
 appear in the input. Calling `by_shop.agg()` with no arguments returns only the keys for each group.
 
-Each aggregate must produce a single value per group. Use native Polars to collect individual values into lists.
+### Collect individual values by group
+
+Name a row expression in `agg()` to collect its values into a list for each group.
+The same query can calculate totals and each row's deviation from the group mean.
+
+```python
+qty = Sale.quantity
+detail = qty.alias("detail")
+summary = by_shop.agg(
+    detail,
+    qty.sum().alias("total"),
+    (qty - qty.mean()).alias("deviation"),
+    qty.implode().alias("items"),
+)
+
+summary["detail"].to_list()  # list[list[int]] -> [[2], [1]]
+summary["total"].to_list()  # list[int] -> [2, 1]
+summary.col("deviation")  # Expr[list[float | None]]
+saved = summary.select(summary.col(detail))
+```
+
+Even a group with one row produces a list. Null elements stay in the list.
+An explicit call to `implode()` already produces a list, so `items` and `detail` have the same values and type.
+Using the original expression in `df.select(detail)` preserves the individual integers.
+Colbound supports only one level of lists. Collecting a list column into nested lists is unsupported.
+
+On an empty frame, `select(qty.implode().alias("items"))` produces one row containing an empty list.
+Grouping an empty frame produces no groups. The result has zero rows and retains the list type.
+
+If an aggregation has at least three outputs and one can be either a list of values or a total,
+branch before calling `agg()`. A conditional expression inside a single argument can cause ty and Pyright
+to infer a scalar even when the result can be a list.
+
+```python
+common = (qty.sum().alias("total"), qty.mean().alias("avg"))
+if include_details:
+    report = by_shop.agg(qty.alias("value"), *common)
+else:
+    report = by_shop.agg(qty.sum().alias("value"), *common)
+```
+
+Without generated stubs, you can also use `detail = qty.to(Sale.quantity)`. When you read the saved result,
+`df.select(detail).col(detail)` yields an integer column and `by_shop.agg(detail).col(detail)` yields a column
+of integer lists.
+
+Suppose you use `.to()` to target two integer fields on the same model. One is a grouping key and the other
+holds the collected values. Type checkers may infer either an integer or a list of integers for each field.
+If you keep only one field, they may also miss an attempt to access the other one.
+Colbound still checks the name and origin at runtime.
+To distinguish the fields precisely, use an explicit alias such as `.alias("quantity")` or generate stubs.
 
 ## Optional column name inference
 

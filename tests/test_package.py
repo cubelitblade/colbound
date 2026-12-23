@@ -1,9 +1,10 @@
 from importlib.resources import files
-from typing import Literal, Never, assert_type
+from typing import Literal, assert_type
 
 import polars as pl
 
 import colbound as cb
+from colbound.expressions import _Implicit
 from colbound.frame import FieldType
 
 
@@ -51,8 +52,40 @@ def test_installed_model_types() -> None:
     assert taxed["tax"].to_list() == [12.0]
     doubled = (Sale.amount * 2).to(Sale.amount)
     projected = df.select(doubled)
-    assert_type(projected.col(doubled), cb.Column[Never, int])
+    assert_type(projected.col(doubled), cb.Column[_Implicit[Sale, cb.Rows], int])
     assert projected.filter(projected.col(doubled) > 100).raw.rows() == [(240,)]
+
+
+def test_ungenerated_target_in_select_and_group_by() -> None:
+    class Order(cb.Schema):
+        code = cb.column(pl.Int64)
+        quantity = cb.column(pl.Int64)
+        total = cb.column(pl.Int64)
+
+    df = Order.DataFrame({"code": [1, 1, 2], "quantity": [3, 4, 5], "total": [0, 0, 0]})
+    qty = Order.quantity
+    detail = qty.to(Order.quantity)
+    total = qty.sum().to(Order.total)
+    assert_type(df.select(detail).col(detail), cb.Column[_Implicit[Order, cb.Rows], int])
+    groups = df.group_by(Order.code, maintain_order=True)
+    only = groups.agg(detail)
+    assert_type(only.col(detail), cb.Column[_Implicit[Order, cb.Rows], list[int]])
+    result = groups.agg(detail, total, qty.mean().alias("avg"))
+    assert_type(result.col(detail), cb.Column[_Implicit[Order, cb.Rows], list[int]])
+    assert_type(result.col(total), cb.Column[_Implicit[Order, cb.Scalar], int])
+    assert_type(result.col("avg"), cb.Expr[float | None])
+    assert result.filter(lambda c: c(total) > 5).select(result.col(detail)).raw.rows() == [([3, 4],)]
+
+    key = Order.code.to(Order.code)
+    ambiguous = df.group_by(key, maintain_order=True).agg(detail)
+    assert_type(
+        ambiguous.col(key), cb.Column[_Implicit[Order, cb.Rows], int] | cb.Column[_Implicit[Order, cb.Rows], list[int]]
+    )
+    assert_type(
+        ambiguous.col(detail),
+        cb.Column[_Implicit[Order, cb.Rows], int] | cb.Column[_Implicit[Order, cb.Rows], list[int]],
+    )
+    assert ambiguous.select(ambiguous.col(key), ambiguous.col(detail)).raw.rows() == [(1, [3, 4]), (2, [5])]
 
 
 def test_installed_predicates() -> None:
@@ -94,7 +127,7 @@ def test_expression_shapes_through_a_helper_and_projection() -> None:
     total = add_one(Sale.amount.sum())
     assert_type(per_row, cb.Expr[int])
     assert_type(total, cb.Expr[int, cb.Scalar])
-    assert_type(total.to(Sale.amount), cb.Named[Never, int, cb.Scalar])
+    assert_type(total.to(Sale.amount), cb.Named[_Implicit[Sale, cb.Scalar], int, cb.Scalar])
     named = total.alias("total")
     assert_type(named, cb.Named[Literal["total"], int, cb.Scalar])
     only = df.select(named)
@@ -119,6 +152,12 @@ def test_installed_group_by() -> None:
     assert summary.raw.rows() == [(True, 200), (False, 40)]
     large = summary.filter(lambda col: col("large") & (assert_type(col(total), cb.Column[Literal["total"], int]) > 100))
     assert large.raw.rows() == [(True, 200)]
+    detail = Sale.amount.alias("detail")
+    values = grouped.agg(detail, total, Sale.amount.implode().alias("items"))
+    assert_type(values.col(detail), cb.Column[Literal["detail"], list[int]])
+    assert_type(values["total"], cb.Series[int])
+    assert_type(values["items"], cb.Series[list[int]])
+    assert values["detail"].to_list() == values["items"].to_list() == [[120, 80], [40]]
 
 
 type Tax = FieldType[Literal["tax"], float]
@@ -158,6 +197,7 @@ if __name__ == "__main__":
     test_installed_query_types()
     test_installed_list_columns()
     test_installed_model_types()
+    test_ungenerated_target_in_select_and_group_by()
     test_installed_predicates()
     test_installed_aggregations()
     test_expression_shapes_through_a_helper_and_projection()
