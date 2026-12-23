@@ -6,6 +6,8 @@ Public releases use their release dates.
 
 ## Unreleased
 
+## 0.1.0.dev2 - 2026-12-22
+
 ### Added
 
 - Added more arithmetic and comparison operators, Boolean operations, and support for nullable filter predicates.
