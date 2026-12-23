@@ -46,6 +46,15 @@ def test_installed_list_columns() -> None:
     assert_type(result["copy"].to_list(), list[list[int | None]])
     assert result["copy"].to_list() == [[1, None], []]
 
+    required = cb.column("quantities", pl.Int16)
+    orders = cb.from_polars(pl.DataFrame({"quantities": [2, 3]}, schema={"quantities": pl.Int16}), required)
+    collected = required.implode().to(items)
+    assert_type(collected, cb.Named[Literal["items"], list[int | None], cb.Scalar])
+    output = orders.select(collected)
+    assert_type(output["items"], cb.Series[list[int | None]])
+    assert output.raw.dtypes == [pl.List(pl.Int16)]
+    assert output["items"].to_list() == [[2, 3]]
+
 
 @cb.generate
 class Sale(cb.Schema):

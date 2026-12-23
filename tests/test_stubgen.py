@@ -250,6 +250,20 @@ assert tags["tag ids"].to_list() == [[1, None]]
 """
 
 RUNTIME_ONLY = """
+for source, target in [
+    (Stock.reserved, Stock.units),
+    (Stock.available, Stock.reserved),
+    (Stock.units, Sale.price),
+    (Parcel.counts, Tags["tag ids"]),
+    (Tags["tag ids"], Parcel.counts),
+    (Stock.units.to(Stock.reserved).expr, Stock.units),
+]:
+    try:
+        source.to(target)
+    except TypeError as exc:
+        assert "Incompatible output" in str(exc)
+    else:
+        raise AssertionError("Incompatible output accepted")
 try:
     parcels.group_by(Parcel.labels).agg(Parcel.weights.alias("nested"))
 except TypeError as exc:
@@ -294,6 +308,9 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         'invalid_list: cb.Expr[list[int]] = details.col("quantities")',
         'invalid_item: cb.Series[list[float]] = details["weights"]',
         'details.col(counts).to(Tags["tag ids"])',
+        'Tags["tag ids"].to(Parcel.counts)',
+        "Stock.available.to(Stock.reserved)",
+        "Stock.units.to(Sale.price)",
         'only.col("units")',
         "Sale.missing",
         "df.select(Store.shop)",
@@ -414,12 +431,19 @@ class Other(cb.Schema):
 class Invoice(cb.Schema):
     amount: cb.Int64
     note: cb.Field[str | None]
+
+@cb.generate
+class Summary(cb.Schema):
+    units: cb.Field[int | None]
+    counts: cb.Field[list[int] | None]
+    items: cb.Field[list[int | None]]
+    optional: cb.Field[list[int | None] | None]
 """
 
 BASIC = """
 from typing import Literal, assert_type
 import colbound as cb
-from models import Invoice, Sale, Other
+from models import Invoice, Sale, Other, Summary
 
 invoice = Invoice.DataFrame({"amount": [120], "note": [None]})
 assert_type(invoice[Invoice.amount], cb.Series[int])
@@ -428,6 +452,19 @@ assert invoice[Invoice.note].to_list() == [None]
 
 data = {"shop": ["a"], "amount": [120], "quantity": [2]}
 df = Sale.DataFrame(data)
+units = Sale.quantity.to(Summary.units)
+assert_type(units.expr, cb.Expr[int | None])
+counts = Sale.quantity.implode().to(Summary.counts)
+items = Sale.quantity.implode().to(Summary.items)
+optional = Sale.quantity.implode().to(Summary.optional)
+assert_type(counts.expr, cb.Expr[list[int] | None, cb.Scalar])
+assert_type(items.expr, cb.Expr[list[int | None], cb.Scalar])
+assert_type(optional.expr, cb.Expr[list[int | None] | None, cb.Scalar])
+lists = df.select(counts, items, optional)
+assert lists.raw.rows() == [([2], [2], [2])]
+assert lists.select(lists.col(counts).to(Summary.optional)).raw.rows() == [([2],)]
+by_shop = df.group_by(Sale.shop).agg(units)
+assert by_shop.raw.rows() == [("a", [2])]
 assert_type(df[Sale.amount], cb.Series[int])
 assert_type(df.filter(Sale.quantity > 0)[Sale.shop], cb.Series[str])
 taxed = df.with_columns((Sale.amount * 0.1).alias("tax"))
@@ -462,6 +499,10 @@ assert taxed["tax"].to_list() == [12.0]
 """
 
 ENHANCED = """
+assert_type(by_shop["units"], cb.Series[list[int | None]])
+assert_type(lists["counts"], cb.Series[list[int] | None])
+assert_type(lists["items"], cb.Series[list[int | None]])
+assert_type(lists["optional"], cb.Series[list[int | None] | None])
 assert_type(invoice["amount"], cb.Series[int])
 assert_type(invoice.col("note"), cb.Expr[str | None])
 assert_type(invoice.select(Invoice.note)["note"], cb.Series[str | None])
@@ -481,6 +522,10 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
     model.write_text(DESCRIPTORS, encoding="utf-8")
     query = Path("query.py")
     invalid = [
+        "units.expr.to(Sale.quantity)",
+        "Summary.units.to(Sale.quantity)",
+        "Summary.counts.to(Summary.items)",
+        "Summary.items.to(Summary.counts)",
         "invoice[Sale.amount]",
         'invoice["missing"]',
         "df[Other.amount]",

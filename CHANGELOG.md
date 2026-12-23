@@ -9,6 +9,8 @@ Public releases use their release dates.
 ### Added
 
 - Declare fields with `cb.Field[T]` or shorthand types such as `cb.Int64` and query them without generating stubs.
+- `.to()` now accepts non-nullable values for compatible nullable fields. It checks nullability separately for
+  the list and its elements.
 
 ### Changed
 

@@ -1,4 +1,4 @@
-from typing import assert_type
+from typing import Annotated, assert_type
 
 import polars as pl
 import pytest
@@ -89,6 +89,17 @@ def test_empty_summary() -> None:
     )
     assert result.raw.row(0) == (0.0, None, None, None, True, False)
     assert result.raw.dtypes == [pl.Float32, pl.Float32, pl.String, pl.Int16, pl.Boolean, pl.Boolean]
+
+
+def test_nullable_binding_still_checks_physical_dtype() -> None:
+    class Target(cb.Schema):
+        total: cb.Field[Annotated[int | None, pl.Int32]]
+
+    units = cb.column("units", pl.Int64)
+    df = cb.from_polars(pl.DataFrame({"units": [1, 2]}), units)
+    total = units.sum().to(Target.total)
+    with pytest.raises(TypeError, match="total requires Int32, got Int64"):
+        df.select(total)
 
 
 def test_operations_preserve_scalar_results_and_broadcast_against_rows() -> None:

@@ -1,6 +1,6 @@
 """Row and scalar expressions and named outputs for eager queries."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Generic, Literal, LiteralString, Never, TypeVar, overload
 
 import polars as pl
@@ -31,6 +31,7 @@ type _NumberOperand[Shape] = float | _ComparableNumber[Shape] | _NullableCompara
 type _TextOperand[Shape] = str | Expr[str, Shape] | Expr[str | None, Shape] | None
 type _Predicate[Shape] = Expr[bool, Shape] | Expr[bool | None, Shape]
 type _BooleanOperand[Shape] = _Predicate[Shape] | bool
+type _Target[Name: str, Value] = Column[Name, Value] | BoundColumn[object, Value, Name]
 
 # Expr is invariant. Keep the constrained parameter alongside the concrete
 # cases so each implementation accepts every overload without widening to Any.
@@ -45,6 +46,16 @@ class Plan:
     inputs: tuple[Field, ...]
     value_type: type | ListType
     nullable: bool = False
+
+    def bind(self, field: Field) -> Plan:
+        source, target = self.value_type, field.value_type
+        if isinstance(source, ListType) and isinstance(target, ListType):
+            compatible = source.value_type is target.value_type and (not source.nullable or target.nullable)
+        else:
+            compatible = source is target
+        if not compatible or (self.nullable and not field.nullable):
+            raise TypeError(f"Incompatible output: {field.name}")
+        return replace(self, value_type=target, nullable=field.nullable)
 
 
 # Arithmetic overloads and frame lookup must distinguish bool, int, float
@@ -529,16 +540,44 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self, target: BoundColumn[Owner, _Value, Never]
     ) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
     @overload
-    def to[Name: str](
-        self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]
-    ) -> Named[Name, _Value, _Shape]: ...
-    def to[Name: str](
-        self, target: Column[Name, _Value] | BoundColumn[object, _Value, Name]
-    ) -> Named[str, _Value, _Shape]:
+    def to[Name: str](self, target: _Target[Name, _Value]) -> Named[Name, _Value, _Shape]: ...
+    @overload
+    def to[Owner](
+        self, target: BoundColumn[Owner, _Value | None, Never]
+    ) -> Named[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
+    @overload
+    def to[Name: str](self, target: _Target[Name, _Value | None]) -> Named[Name, _Value | None, _Shape]: ...
+    @overload
+    def to[Owner, Item: _ListItem](
+        self: Expr[list[Item], _Shape], target: BoundColumn[Owner, list[Item | None], Never]
+    ) -> Named[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
+    @overload
+    def to[Name: str, Item: _ListItem](
+        self: Expr[list[Item], _Shape], target: _Target[Name, list[Item | None]]
+    ) -> Named[Name, list[Item | None], _Shape]: ...
+    @overload
+    def to[Owner, Item: _ListItem](
+        self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
+        target: BoundColumn[Owner, list[Item | None] | None, Never],
+    ) -> Named[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
+    @overload
+    def to[Name: str, Item: _ListItem](
+        self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
+        target: _Target[Name, list[Item | None] | None],
+    ) -> Named[Name, list[Item | None] | None, _Shape]: ...
+    def to[Target](self, target: _Reference[Target]) -> Named[str, Target, _Shape]:
+        """Bind to a declared output without converting any values.
+
+        Returns:
+            A named expression with the target's nullability and the original shape.
+            The frame checks physical dtypes when it materializes the result.
+
+        Raises:
+            TypeError: If the value kind changes or the target disallows possible nulls
+                in the column or its list elements.
+        """
         field, _ = target.project()
-        if field.value_type != self.plan.value_type or field.nullable != self.plan.nullable:
-            raise TypeError(f"Incompatible output: {field.name}")
-        return Named(self, field)
+        return Named(Expr(self.plan.bind(field)), field)
 
     @overload
     def sum(self: _Predicate[_Shape]) -> Expr[int, Scalar]: ...
