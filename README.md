@@ -55,6 +55,32 @@ types `cb.Int*` and `cb.UInt*` in 8-, 16-, 32-, and 64-bit widths.
 You can also declare fields by assignment, as in `amount = cb.column(pl.Int64)`.
 Use either annotations or assignments consistently within each model.
 
+### Cast values
+
+Convert string quantities to integers and keep unparseable values as nulls.
+
+```python
+import polars as pl
+
+import colbound as cb
+
+
+class Order(cb.Schema):
+    quantity: cb.String
+    price: cb.Field[float | None]
+
+
+orders = Order.DataFrame({"quantity": ["2", "unknown"], "price": [10.0, None]})
+qty = Order.quantity.cast(pl.Int64, strict=False)
+orders.select(qty.alias("qty"))["qty"].to_list()  # list[int | None] -> [2, None]
+```
+
+- `cast()` accepts Polars integer types from 8 to 64 bits, floating-point types, Booleans, and strings.
+  You can pass a dtype class or instance, such as `pl.Int64` or `pl.Int64()`. By default, an invalid value raises
+  an error when the query runs. With `strict=False`, invalid values become null and the result type includes `None`.
+  Both modes truncate the fractional part when converting floats to integers.
+  Polars cannot cast strings directly to Booleans.
+
 ## List columns
 
 Use `cb.column(list[T])` to declare a single-level list. Elements can be strings, integers, floats, or Booleans.

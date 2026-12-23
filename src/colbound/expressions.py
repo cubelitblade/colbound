@@ -33,6 +33,15 @@ type _Predicate[Shape] = Expr[bool, Shape] | Expr[bool | None, Shape]
 type _BooleanOperand[Shape] = _Predicate[Shape] | bool
 type _Target[Name: str, Value] = Column[Name, Value] | BoundColumn[object, Value, Name]
 
+# The same dtype families constrain both overloads and runtime cast targets.
+_Integer = pl.Int8 | pl.Int16 | pl.Int32 | pl.Int64 | pl.UInt8 | pl.UInt16 | pl.UInt32 | pl.UInt64
+_Float = pl.Float32 | pl.Float64
+_CastType = _Integer | _Float | pl.Boolean | pl.String
+type _DType[T] = type[T] | T
+type _RequiredValue[Shape] = _ComparableNumber[Shape] | Expr[str, Shape]
+type _NullableValue[Shape] = _NullableComparableNumber[Shape] | Expr[str | None, Shape]
+type _CastExpr[Shape] = _RequiredValue[Shape] | _NullableValue[Shape]
+
 # Expr is invariant. Keep the constrained parameter alongside the concrete
 # cases so each implementation accepts every overload without widening to Any.
 type _ArithmeticExpr[Number: (int, float), Shape] = (
@@ -285,6 +294,74 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self, other: _NumberOperand[Other] | _TextOperand[Other]
     ) -> Expr[bool, _Shape | Other]:
         return Expr(self._compare(self.plan.raw.ne_missing, other, propagate_nulls=False))
+
+    # Only a required input with strict=True guarantees a required result.
+    # Polars has no direct string-to-Boolean cast, even with strict=False.
+    @overload
+    def cast(
+        self: _ComparableNumber[_Shape], dtype: _DType[pl.Boolean], *, strict: Literal[True] = True
+    ) -> Expr[bool, _Shape]: ...
+    @overload
+    def cast(
+        self: _ComparableNumber[_Shape], dtype: _DType[pl.Boolean], *, strict: bool
+    ) -> Expr[bool | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _NullableComparableNumber[_Shape], dtype: _DType[pl.Boolean], *, strict: bool = True
+    ) -> Expr[bool | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _RequiredValue[_Shape], dtype: _DType[_Integer], *, strict: Literal[True] = True
+    ) -> Expr[int, _Shape]: ...
+    @overload
+    def cast(self: _RequiredValue[_Shape], dtype: _DType[_Integer], *, strict: bool) -> Expr[int | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _NullableValue[_Shape], dtype: _DType[_Integer], *, strict: bool = True
+    ) -> Expr[int | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _RequiredValue[_Shape], dtype: _DType[_Float], *, strict: Literal[True] = True
+    ) -> Expr[float, _Shape]: ...
+    @overload
+    def cast(self: _RequiredValue[_Shape], dtype: _DType[_Float], *, strict: bool) -> Expr[float | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _NullableValue[_Shape], dtype: _DType[_Float], *, strict: bool = True
+    ) -> Expr[float | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _RequiredValue[_Shape], dtype: _DType[pl.String], *, strict: Literal[True] = True
+    ) -> Expr[str, _Shape]: ...
+    @overload
+    def cast(self: _RequiredValue[_Shape], dtype: _DType[pl.String], *, strict: bool) -> Expr[str | None, _Shape]: ...
+    @overload
+    def cast(
+        self: _NullableValue[_Shape], dtype: _DType[pl.String], *, strict: bool = True
+    ) -> Expr[str | None, _Shape]: ...
+    def cast(self: _CastExpr[_Shape], dtype: _DType[_CastType], *, strict: bool = True) -> _CastExpr[_Shape]:
+        """Convert scalar values using Polars, preserving row or aggregation shape.
+
+        Args:
+            dtype: A supported Polars integer, float, Boolean or string dtype class or instance.
+            strict: Raise on invalid values during evaluation. False produces nulls for
+                invalid values. Both modes allow truncation and precision loss.
+
+        Returns:
+            An expression that preserves input nulls and may introduce nulls in non-strict mode.
+
+        Raises:
+            TypeError: For unsupported dtypes, list inputs or string-to-Boolean conversions.
+        """
+        target = dtype if isinstance(dtype, type) else type(dtype)
+        if not issubclass(target, _CastType):
+            raise TypeError(f"Expected a supported Polars scalar dtype, got {dtype!r}")
+        if isinstance(self.plan.value_type, ListType):
+            raise TypeError("Cannot cast list expressions")
+        if self.plan.value_type is str and target is pl.Boolean:
+            raise TypeError("Cannot cast String to Boolean")
+        raw = self.plan.raw.cast(dtype, strict=strict)
+        return Expr(Plan(raw, self.plan.inputs, dtype.to_python(), nullable=self.plan.nullable or not strict))
 
     def is_null(self) -> Expr[bool, _Shape]:
         return Expr(Plan(self.plan.raw.is_null(), self.plan.inputs, bool))
@@ -751,7 +828,6 @@ def read(field: Field) -> Plan:
 
 
 type _ListItem = str | int | float | bool | None
-type _Integer = pl.Int8 | pl.Int16 | pl.Int32 | pl.Int64 | pl.UInt8 | pl.UInt16 | pl.UInt32 | pl.UInt64
 
 
 @overload

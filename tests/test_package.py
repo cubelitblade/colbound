@@ -34,6 +34,13 @@ def test_installed_query_types() -> None:
     average = orders.select(units.mean().alias("average"))
     assert_type(average["average"].to_list(), list[float | None])
     assert average["average"].to_list() == [1.5]
+    converted = orders.select(
+        units.cast(pl.Float32).alias("quantity"),
+        units.cast(pl.UInt8, strict=False).alias("small"),
+    )
+    assert_type(converted["quantity"], cb.Series[float])
+    assert_type(converted["small"], cb.Series[int | None])
+    assert converted.raw.dtypes == [pl.Float32, pl.UInt8]
 
 
 def test_installed_list_columns() -> None:

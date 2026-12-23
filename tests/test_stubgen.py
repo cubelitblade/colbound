@@ -57,6 +57,9 @@ from models import Flags, Parcel, Rates, Sale, Stock, Store, Tags
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
 assert_type(df.col("units"), cb.Expr[int])
 assert_type(df["price"].to_list(), list[float | None])
+converted = df.select(Sale.units.cast(pl.Float32).to(Sale.price))
+assert_type(converted["price"], cb.Series[float | None])
+assert converted["price"].to_list() == [2.0]
 subtotal = df.select((Sale.units * Sale.price).alias("subtotal"))
 assert_type(subtotal["subtotal"].to_list(), list[float | None])
 assert subtotal["subtotal"].to_list() == [None]
@@ -250,6 +253,21 @@ assert tags["tag ids"].to_list() == [[1, None]]
 """
 
 RUNTIME_ONLY = """
+for source, dtype, message in [
+    (Sale.shop, pl.Boolean, "String to Boolean"),
+    (Sale.shop, pl.Boolean(), "String to Boolean"),
+    (Parcel.counts, pl.Int64, "list expressions"),
+    (Sale.units, pl.List(pl.Int64), "Polars scalar dtype"),
+    (Sale.units, pl.Date, "Polars scalar dtype"),
+    (Sale.shop, bool, "Polars scalar dtype"),
+    (Sale.units, float, "Polars scalar dtype"),
+]:
+    try:
+        source.cast(dtype, strict=False)
+    except TypeError as exc:
+        assert message in str(exc)
+    else:
+        raise AssertionError("Unsupported cast accepted")
 for source, target in [
     (Stock.reserved, Stock.units),
     (Stock.available, Stock.reserved),
@@ -296,6 +314,16 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     subprocess.run([sys.executable, query], check=True)
     errors = [
         'df.col("tax")',
+        "Sale.shop.cast(pl.Boolean)",
+        "Sale.shop.cast(pl.Boolean(), strict=False)",
+        "Sale.shop.cast(bool)",
+        "Sale.units.cast(float)",
+        "Sale.units.cast(pl.Date)",
+        "Sale.units.cast(pl.List(pl.Int64))",
+        "Parcel.counts.cast(pl.Int64)",
+        "Sale.units.cast(pl.Int8, strict=False).to(Sale.units)",
+        "Sale.price.cast(pl.Int64).to(Sale.units)",
+        "Sale.units.cast(pl.Float32).to(Sale.units)",
         'details["counts"]',
         'expanded.col("typo")',
         'expanded["typo"]',

@@ -6,6 +6,11 @@ Public releases use their release dates.
 
 ## Unreleased
 
+### Added
+
+- `Expr.cast()` converts scalar values to a Polars data type. By default, invalid values raise an error when
+  the query runs. Use `strict=False` to turn them into nulls.
+
 ## 0.1.0.dev5 - 2026-12-23
 
 ### Added
