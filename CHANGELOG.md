@@ -10,6 +10,11 @@ Public releases use their release dates.
 
 - Declare fields with `cb.Field[T]` or shorthand types such as `cb.Int64` and query them without generating stubs.
 
+### Changed
+
+- Type inference now preserves the association between column names and value types when you select multiple
+  columns or aggregate by group.
+
 ## 0.1.0.dev4 - 2026-12-23
 
 ### Added

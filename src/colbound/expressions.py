@@ -10,6 +10,8 @@ from ._fields import Field, ListType, declare
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from ._lookup import FieldType
+
 
 class Rows:
     """An expression that produces a value per row (the default)."""
@@ -640,9 +642,17 @@ class _Reference[Value](Expr[Value]):
 class Column[Name: str, Value](_Reference[Value]):
     """Read an explicitly named column, including a previously stored result."""
 
+    if TYPE_CHECKING:
+
+        def _project_type(self) -> tuple[Never, FieldType[Name, Value]]: ...
+
 
 class BoundColumn[Owner, Value, Name: str = Never](_Reference[Value]):
     """Read a model field. Only generated stubs know its literal name."""
+
+    if TYPE_CHECKING:
+
+        def _project_type(self) -> tuple[Owner, FieldType[Name, Value]]: ...
 
 
 class Descriptor[Value]:
@@ -680,6 +690,18 @@ class _OutputKey[Name: str, Allowed: str, Value, Shape](_Candidate[Name, Allowed
 @dataclass(frozen=True)
 class Named[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]):
     """Evaluate with select() or read the materialized column with col()."""
+
+    if TYPE_CHECKING:
+
+        def _project_type(self) -> tuple[Never, FieldType[Name, Value]]: ...
+
+        # A reduction already produces one cell per group, even for implode().
+        # Only row expressions acquire a list, and nested lists are unsupported.
+        @overload
+        def _group_type(self: Named[Name, Value, Scalar]) -> FieldType[Name, Value]: ...
+        @overload
+        def _group_type[Item: _ListItem](self: Named[Name, Item, Rows]) -> FieldType[Name, list[Item]]: ...
+        def _group_type(self) -> object: ...
 
     @property
     def plan(self) -> Plan:

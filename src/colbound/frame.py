@@ -22,8 +22,21 @@ class _Projectable(Protocol):
     def project(self) -> tuple[Field, Plan]: ...
 
 
+# Static counterparts of project(). Bound columns require the current owner.
+# Other outputs contribute Never in that position and can be used with any owner.
+class _Projection[Owner, Stored](_Projectable, Protocol):
+    def _project_type(self) -> tuple[Owner, Stored]: ...
+
+
+class _Grouped[Stored](_Projectable, Protocol):
+    def _group_type(self) -> Stored: ...
+
+
 # Require an argument without enumerating positions or overlapping agg()'s key-only result.
 type _NonEmpty[T] = tuple[T, *tuple[T, ...]]
+type _ThreeOrMore[T] = tuple[T, T, T, *tuple[T, ...]]
+type _FourOrMore[T] = tuple[T, T, T, T, *tuple[T, ...]]
+type _SevenOrMore[T] = tuple[T, T, T, T, T, T, T, *tuple[T, ...]]
 type _NamedOutput[Name: str, Value] = Named[Name, Value, Rows] | Named[Name, Value, Scalar]
 type _FilterPredicate = _Predicate[Rows] | _Predicate[Scalar]
 type _Output[Owner, Name: str, Value] = (
@@ -497,29 +510,19 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         keys, fields = _resolve_outputs(self.columns, by)
         return GroupBy[object](self.raw.group_by(*keys, maintain_order=maintain_order), self.columns, fields)
 
-    # Keep small projections explicit. Larger calls group names by value
-    # type to avoid a union that grows with the number of outputs.
+    # Keep up to three fields in order. For four to six, infer a union of the
+    # stored fields for lookup. Match the batch overloads first for wider calls
+    # to keep the union bounded and avoid losing names in large projections.
     @overload
-    def select[FirstName: str, FirstValue, SecondName: str, SecondValue](
-        self,
-        first: _Output[Owner, FirstName, FirstValue],
-        second: _Output[Owner, SecondName, SecondValue],
-        /,
-    ) -> Frame[None, FieldType[FirstName, FirstValue], FieldType[SecondName, SecondValue]]: ...
+    def select[First](self, first: _Projection[Owner, First], /) -> Frame[None, First]: ...
     @overload
-    def select[FirstName: str, FirstValue, SecondName: str, SecondValue, ThirdName: str, ThirdValue](
-        self,
-        first: _Output[Owner, FirstName, FirstValue],
-        second: _Output[Owner, SecondName, SecondValue],
-        third: _Output[Owner, ThirdName, ThirdValue],
-        /,
-    ) -> Frame[
-        None, FieldType[FirstName, FirstValue], FieldType[SecondName, SecondValue], FieldType[ThirdName, ThirdValue]
-    ]: ...
+    def select[First, Second](
+        self, first: _Projection[Owner, First], second: _Projection[Owner, Second], /
+    ) -> Frame[None, First, Second]: ...
     @overload
-    def select[Name: str, Value](
-        self, *outputs: _Output[Owner, Name, Value]
-    ) -> Frame[None, FieldType[Name, Value]]: ...
+    def select[First, Second, Third](
+        self, first: _Projection[Owner, First], second: _Projection[Owner, Second], third: _Projection[Owner, Third], /
+    ) -> Frame[None, First, Second, Third]: ...
     @overload
     def select[
         Text: str = Never,
@@ -532,8 +535,8 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         NullableBoolean: str = Never,
     ](
         self,
-        *outputs: _Outputs[
-            Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
+        *outputs: *_SevenOrMore[
+            _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
         None, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
@@ -566,27 +569,27 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         OptionalNullableBooleanList: str = Never,
     ](
         self,
-        *outputs: _Outputs[
-            Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
-        ]
-        | _ListOutputs[
-            Owner,
-            TextList,
-            IntegerList,
-            RealList,
-            NullableRealList,
-            NullableTextList,
-            NullableIntegerList,
-            BooleanList,
-            NullableBooleanList,
-            OptionalTextList,
-            OptionalIntegerList,
-            OptionalRealList,
-            OptionalNullableRealList,
-            OptionalNullableTextList,
-            OptionalNullableIntegerList,
-            OptionalBooleanList,
-            OptionalNullableBooleanList,
+        *outputs: *_SevenOrMore[
+            _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            | _ListOutputs[
+                Owner,
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ]
         ],
     ) -> Frame[
         None,
@@ -622,35 +625,22 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             ],
         ],
     ]: ...
+    @overload
+    def select[Stored](self, *outputs: *_FourOrMore[_Projection[Owner, Stored]]) -> Frame[None, Stored]: ...
     def select(self, *outputs: _Projectable) -> _View[None, object]:
         raw, fields = self._project(outputs, keep=False)
         return Frame[None](raw, Columns(fields))
 
     @overload
-    def with_columns[FirstName: str, FirstValue, SecondName: str, SecondValue](
-        self,
-        first: _Output[Owner, FirstName, FirstValue],
-        second: _Output[Owner, SecondName, SecondValue],
-        /,
-    ) -> Frame[Owner, *Fields, FieldType[FirstName, FirstValue], FieldType[SecondName, SecondValue]]: ...
+    def with_columns[First](self, first: _Projection[Owner, First], /) -> Frame[Owner, *Fields, First]: ...
     @overload
-    def with_columns[FirstName: str, FirstValue, SecondName: str, SecondValue, ThirdName: str, ThirdValue](
-        self,
-        first: _Output[Owner, FirstName, FirstValue],
-        second: _Output[Owner, SecondName, SecondValue],
-        third: _Output[Owner, ThirdName, ThirdValue],
-        /,
-    ) -> Frame[
-        Owner,
-        *Fields,
-        FieldType[FirstName, FirstValue],
-        FieldType[SecondName, SecondValue],
-        FieldType[ThirdName, ThirdValue],
-    ]: ...
+    def with_columns[First, Second](
+        self, first: _Projection[Owner, First], second: _Projection[Owner, Second], /
+    ) -> Frame[Owner, *Fields, First, Second]: ...
     @overload
-    def with_columns[Name: str, Value](
-        self, *outputs: _Output[Owner, Name, Value]
-    ) -> Frame[Owner, *Fields, FieldType[Name, Value]]: ...
+    def with_columns[First, Second, Third](
+        self, first: _Projection[Owner, First], second: _Projection[Owner, Second], third: _Projection[Owner, Third], /
+    ) -> Frame[Owner, *Fields, First, Second, Third]: ...
     @overload
     def with_columns[
         Text: str = Never,
@@ -663,8 +653,8 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         NullableBoolean: str = Never,
     ](
         self,
-        *outputs: _Outputs[
-            Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
+        *outputs: *_SevenOrMore[
+            _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
         Owner,
@@ -699,27 +689,27 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         OptionalNullableBooleanList: str = Never,
     ](
         self,
-        *outputs: _Outputs[
-            Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean
-        ]
-        | _ListOutputs[
-            Owner,
-            TextList,
-            IntegerList,
-            RealList,
-            NullableRealList,
-            NullableTextList,
-            NullableIntegerList,
-            BooleanList,
-            NullableBooleanList,
-            OptionalTextList,
-            OptionalIntegerList,
-            OptionalRealList,
-            OptionalNullableRealList,
-            OptionalNullableTextList,
-            OptionalNullableIntegerList,
-            OptionalBooleanList,
-            OptionalNullableBooleanList,
+        *outputs: *_SevenOrMore[
+            _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+            | _ListOutputs[
+                Owner,
+                TextList,
+                IntegerList,
+                RealList,
+                NullableRealList,
+                NullableTextList,
+                NullableIntegerList,
+                BooleanList,
+                NullableBooleanList,
+                OptionalTextList,
+                OptionalIntegerList,
+                OptionalRealList,
+                OptionalNullableRealList,
+                OptionalNullableTextList,
+                OptionalNullableIntegerList,
+                OptionalBooleanList,
+                OptionalNullableBooleanList,
+            ]
         ],
     ) -> Frame[
         Owner,
@@ -756,6 +746,10 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             ],
         ],
     ]: ...
+    @overload
+    def with_columns[Stored](
+        self, *outputs: *_FourOrMore[_Projection[Owner, Stored]]
+    ) -> Frame[Owner, *Fields, Stored]: ...
     def with_columns(self, *outputs: _Projectable) -> _View[Owner, object]:
         raw, fields = self._project(outputs, keep=True)
         return type(self)(raw, Columns(fields))
@@ -781,8 +775,6 @@ type _Aggregates[
     | Named[NullableBoolean, bool | None, Scalar]
 )
 
-
-type _ThreeOrMore[T] = tuple[T, T, T, *tuple[T, ...]]
 
 type _Collected[Name: str, Item] = Named[Name, Item, Rows] | Named[Name, list[Item], Scalar]
 
@@ -886,7 +878,7 @@ class GroupBy[*Keys](_Grouping):
         NullableBoolean: str = Never,
     ](
         self,
-        *aggs: *_ThreeOrMore[
+        *aggs: *_SevenOrMore[
             _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
@@ -920,7 +912,7 @@ class GroupBy[*Keys](_Grouping):
         OptionalNullableBooleanList: str = Never,
     ](
         self,
-        *aggs: *_ThreeOrMore[
+        *aggs: *_SevenOrMore[
             _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
             | _ListAggregates[
                 TextList,
@@ -976,6 +968,8 @@ class GroupBy[*Keys](_Grouping):
             ],
         ],
     ]: ...
+    @overload
+    def agg[Stored](self, *aggs: *_ThreeOrMore[_Grouped[Stored]]) -> Frame[None, *Keys, Stored]: ...
     def agg(self, *aggs: _Projectable) -> _View[None, object]:
         exprs, fields = _resolve_outputs(self._columns, aggs, self._keys)
         result = self._groups.agg(*exprs)

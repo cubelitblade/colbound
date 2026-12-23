@@ -205,6 +205,94 @@ def test_small_projections_preserve_name_value_pairs() -> None:
     assert_type(cb.from_polars(reversed_pair.raw, stored_twice, stored_tax), cb.Frame[None, Twice, Tax])
 
 
+type Total = FieldType[Literal["total"], int]
+type Average = FieldType[Literal["avg"], float | None]
+type Large = FieldType[Literal["large"], bool]
+type Selected = FieldType[Literal["detail"], int] | Total | Average | Large
+type Collected = FieldType[Literal["detail"], list[int]] | Total | Average
+
+
+def test_field_sets_preserve_each_stored_type() -> None:
+    df = Sale.DataFrame({"amount": [120, 80, 40]})
+    amount = Sale.amount
+    detail = amount.alias("detail")
+    total = amount.sum().alias("total")
+    avg = amount.mean().alias("avg")
+    large = (amount > 50).alias("large")
+    outputs = (detail, total, avg, large)
+
+    selected = df.select(*outputs)
+    assert_type(selected, cb.Frame[None, Selected])
+    assert_type(selected.col(detail), cb.Column[Literal["detail"], int])
+    assert_type(selected["avg"], cb.Series[float | None])
+    assert selected.raw.columns == ["detail", "total", "avg", "large"]
+
+    extended = df.with_columns(*outputs)
+    assert_type(extended, cb.Frame[Sale, Selected])
+    assert_type(extended[Sale.amount], cb.Series[int])
+    filtered = extended.filter(lambda cols: cols("large"))
+    assert_type(filtered.col("total"), cb.Expr[int])
+    assert filtered["detail"].to_list() == [120, 80]
+
+    grouped = df.group_by(large, maintain_order=True).agg(detail, total, avg)
+    assert_type(grouped, cb.Frame[None, Large, Collected])
+    assert_type(grouped.col(detail), cb.Column[Literal["detail"], list[int]])
+    assert_type(grouped["large"], cb.Series[bool])
+    assert_type(grouped.col("avg"), cb.Expr[float | None])
+    assert grouped.raw.rows() == [(True, [120, 80], 200, 100.0), (False, [40], 40, 40.0)]
+
+
+def test_field_sets_and_wide_batches_compose() -> None:
+    df = Sale.DataFrame({"amount": [120, 80, 40]})
+    amount = Sale.amount
+    detail = amount.alias("detail")
+    avg = amount.mean().alias("avg")
+    large = (amount > 50).alias("large")
+    outputs = (
+        detail,
+        avg,
+        large,
+        amount.count().alias("n"),
+        amount.sum().alias("total"),
+        amount.implode().alias("all"),
+    )
+    extra = (amount + 1).alias("extra")
+
+    six = df.with_columns(*outputs)
+    assert_type(six.col(detail), cb.Column[Literal["detail"], int])
+    assert_type(six["all"], cb.Series[list[int]])
+    assert_type(six.col("avg"), cb.Expr[float | None])
+    seven = df.with_columns(*outputs, extra)
+    assert_type(seven[Sale.amount], cb.Series[int])
+    assert_type(seven["all"], cb.Series[list[int]])
+    assert_type(seven.col(extra), cb.Column[Literal["extra"], int])
+    assert seven.raw.select(six.raw.columns).equals(six.raw)
+
+    combined = seven.with_columns(
+        (seven.col(extra) * 2).alias("twice"),
+        seven.col(avg).is_null().alias("missing"),
+        seven.col(large).not_().alias("small"),
+        seven.col("all").alias("copy"),
+    )
+    assert_type(combined["twice"], cb.Series[int])
+    assert_type(combined.col("copy"), cb.Expr[list[int]])
+    assert_type(combined["all"], cb.Series[list[int]])
+    assert_type(combined.col(avg), cb.Column[Literal["avg"], float | None])
+    assert combined.filter(lambda cols: cols("small"))["twice"].to_list() == [82]
+
+    selected = df.select(*outputs, extra)
+    assert_type(selected["large"], cb.Series[bool])
+    assert_type(selected["extra"], cb.Series[int])
+    assert selected.raw.drop("extra").equals(df.select(*outputs).raw)
+
+    groups = df.group_by((amount > 50).alias("key"), maintain_order=True)
+    grouped = groups.agg(*outputs, extra)
+    assert_type(grouped["all"], cb.Series[list[int]])
+    assert_type(grouped.col(detail), cb.Column[Literal["detail"], list[int]])
+    assert_type(grouped["extra"], cb.Series[list[int]])
+    assert grouped.raw.drop("extra").equals(groups.agg(*outputs).raw)
+
+
 if __name__ == "__main__":
     test_package_declares_inline_types()
     test_installed_field_annotations()
@@ -217,3 +305,5 @@ if __name__ == "__main__":
     test_expression_shapes_through_a_helper_and_projection()
     test_installed_group_by()
     test_small_projections_preserve_name_value_pairs()
+    test_field_sets_preserve_each_stored_type()
+    test_field_sets_and_wide_batches_compose()
