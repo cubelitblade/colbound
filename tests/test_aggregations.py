@@ -10,10 +10,10 @@ import colbound as cb
 
 
 class Sale(cb.Schema):
-    shop = cb.column(pl.String)
-    price = cb.column(pl.Float32)
-    units = cb.column(pl.Int16)
-    paid = cb.column(pl.Boolean)
+    shop: cb.String
+    price: cb.Float32
+    units: cb.Int16
+    paid: cb.Boolean
 
 
 @given(st.lists(st.integers(min_value=-1000, max_value=1000), max_size=50))

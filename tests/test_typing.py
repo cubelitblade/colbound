@@ -1,10 +1,10 @@
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pytest
-
-from colbound.stubgen import generate
+if TYPE_CHECKING:
+    import pytest
 
 MODELS = """
 from typing import Annotated
@@ -12,39 +12,38 @@ from typing import Annotated
 import colbound as cb
 import polars as pl
 
-@cb.generate
 class Sale(cb.Schema):
-    shop: str
-    units: int
-    price: Annotated[float | None, pl.Float32]
-    enabled: bool
+    shop: cb.Field[str]
+    units: cb.Field[int]
+    price: cb.Field[Annotated[float | None, pl.Float32]]
+    enabled: cb.Field[bool]
 
-@cb.generate
 class Store(cb.Schema):
-    shop = pl.String
+    shop: cb.String
 
-@cb.generate
 class Stock(cb.Schema):
-    units: int
-    reserved: int | None
-    available: bool
-    pending: bool | None
+    units: cb.Field[int]
+    reserved: cb.Field[int | None]
+    available: cb.Field[bool]
+    pending: cb.Field[bool | None]
 
-@cb.generate
 class Flags(cb.Schema):
-    left: bool | None
-    right: bool | None
+    left: cb.Field[bool | None]
+    right: cb.Field[bool | None]
 
-Rates = cb.generate(cb.Schema({"tax rate": pl.Float32, "code": str | None}))
+class Rates(cb.Schema):
+    rate: cb.Float32
+    code: cb.Field[str | None]
 
-@cb.generate
 class Parcel(cb.Schema):
-    labels: list[str]
-    weights: Annotated[list[float | None], pl.List(pl.Float32)]
-    counts: list[int] | None
-    flags: list[bool | None] | None
+    labels: cb.Field[list[str]]
+    weights: cb.Field[Annotated[list[float | None], pl.List(pl.Float32)]]
+    counts: cb.Field[list[int] | None]
+    flags: cb.Field[list[bool | None] | None]
 
-Tags = cb.generate(cb.Schema({"tag ids": list[int | None], "labels": pl.List(pl.String)}))
+class Tags(cb.Schema):
+    ids: cb.Field[list[int | None]]
+    labels: cb.Field[Annotated[list[str], pl.List(pl.String)]]
 """
 
 QUERY = """
@@ -55,11 +54,12 @@ import polars as pl
 from models import Flags, Parcel, Rates, Sale, Stock, Store, Tags
 
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
-assert_type(df.col("units"), cb.Expr[int])
-assert_type(df["price"].to_list(), list[float | None])
-converted = df.select(Sale.units.cast(pl.Float32).to(Sale.price))
-assert_type(converted["price"], cb.Series[float | None])
-assert converted["price"].to_list() == [2.0]
+assert_type(df[Sale.units], cb.Series[int])
+assert_type(df[Sale.price].to_list(), list[float | None])
+target = Sale.units.cast(pl.Float32).to(Sale.price)
+converted = df.select(target)
+assert_type(converted.col(target).is_null(), cb.Expr[bool])
+assert converted.raw["price"].to_list() == [2.0]
 filled = df.select(Sale.price.fill_null(0.0).alias("price"), Sale.price.mean().fill_null(0.0).alias("avg"))
 assert_type(filled["price"], cb.Series[float])
 assert_type(filled["avg"], cb.Series[float])
@@ -71,15 +71,15 @@ assert_type(1 / Sale.price, cb.Expr[float | None])
 taxed = df.filter(Sale.enabled).with_columns((Sale.units * 0.1).alias("tax"))
 assert_type(taxed["tax"].to_list(), list[float])
 assert taxed["tax"].to_list() == [0.2]
-only = taxed.select(Sale.shop)
+only = taxed.select(Sale.shop.alias("shop"))
 assert_type(only.col("shop"), cb.Expr[str])
-rates = Rates.DataFrame({"tax rate": [0.5], "code": [None]})
-assert_type(rates.select(Rates["tax rate"])["tax rate"].to_list(), list[float])
-assert_type(rates.col("code"), cb.Expr[str | None])
-renamed = rates.select(Rates["code"].alias("label"))
+rates = Rates.DataFrame({"rate": [0.5], "code": [None]})
+assert_type(rates.select(Rates.rate.alias("rate"))["rate"].to_list(), list[float])
+assert_type(rates[Rates.code], cb.Series[str | None])
+renamed = rates.select(Rates.code.alias("label"))
 assert_type(renamed["label"].to_list(), list[str | None])
 assert renamed["label"].to_list() == [None]
-avg = rates.select(Rates["tax rate"].mean().alias("average"))
+avg = rates.select(Rates.rate.mean().alias("average"))
 assert avg.raw.dtypes == [pl.Float32]
 native = Sale.DataFrame(df.raw.cast({"units": pl.Int32}))
 doubled = native.select((Sale.units * 2).alias("double"))
@@ -87,16 +87,20 @@ assert doubled.raw.dtypes == [pl.Int32]
 assert doubled["double"].to_list() == [4]
 stock = Stock.DataFrame({"units": [2], "reserved": [None], "available": [True], "pending": [None]})
 assert_type(Stock.units + Stock.reserved, cb.Expr[int | None])
-flags = stock.select(Stock.available, Stock.pending)
+flags = stock.select(Stock.available.alias("available"), Stock.pending.alias("pending"))
 assert_type(flags.col("available"), cb.Expr[bool])
 assert_type(flags["pending"], cb.Series[bool | None])
-mixed = stock.select(Stock.units, Stock.reserved, Stock.available, Stock.pending)
+mixed = stock.select(
+    Stock.units.alias("units"), Stock.reserved.alias("reserved"),
+    Stock.available.alias("available"), Stock.pending.alias("pending"),
+)
 assert_type(mixed["units"], cb.Series[int])
 assert_type(mixed.col("reserved"), cb.Expr[int | None])
 assert_type(mixed["available"], cb.Series[bool])
 assert_type(mixed.col("pending"), cb.Expr[bool | None])
 expanded = mixed.with_columns(
-    Stock.units.alias("a"), Stock.reserved.alias("b"), Stock.available.alias("c"), Stock.pending.alias("d")
+    mixed.col("units").alias("a"), mixed.col("reserved").alias("b"),
+    mixed.col("available").alias("c"), mixed.col("pending").alias("d")
 )
 assert_type(expanded.col("a"), cb.Expr[int])
 assert_type(expanded["reserved"], cb.Series[int | None])
@@ -107,10 +111,10 @@ assert_type(Stock.reserved.ge(Stock.units), cb.Expr[bool | None])
 assert_type(Stock.reserved.lt(1), cb.Expr[bool | None])
 assert_type(unknown.eq_missing(None), cb.Expr[bool])
 assert_type(unknown.ne_missing(Stock.available), cb.Expr[bool])
-assert_type(Rates["code"] == "A", cb.Expr[bool | None])
-assert_type(Rates["code"].ne_missing("A"), cb.Expr[bool])
+assert_type(Rates.code == "A", cb.Expr[bool | None])
+assert_type(Rates.code.ne_missing("A"), cb.Expr[bool])
 assert stock.filter(unknown).raw.is_empty()
-assert stock.filter(lambda c: c["pending"] == c["available"]).raw.is_empty()
+assert mixed.filter(lambda c: c["pending"] == c["available"]).raw.is_empty()
 assert stock.filter(unknown.is_null()).raw.equals(stock.raw)
 assert stock.filter(unknown.is_not_null()).raw.is_empty()
 comparison = stock.select(
@@ -136,7 +140,7 @@ assert_type(logic["both"], cb.Series[bool | None])
 assert logic["both"].to_list() == [True, False, None, False, False, False, None, False, None]
 assert logic["either"].to_list() == [True, True, True, True, False, None, True, None, None]
 assert logic["negated"].to_list() == [False, False, False, True, True, True, None, None, None]
-assert flags_df.filter(lambda c: c["left"] | c["right"]).raw.height == 5
+assert flags_df.filter(left | right).raw.height == 5
 assert flags_df.filter(False & left).raw.is_empty()
 assert flags_df.filter(right | True).raw.height == 9
 """
@@ -147,7 +151,7 @@ assert_type(price.sum(), cb.Expr[float, cb.Scalar])
 assert_type(price.mean(), cb.Expr[float | None, cb.Scalar])
 assert_type(Stock.reserved.sum(), cb.Expr[int, cb.Scalar])
 assert_type(Stock.reserved.min(), cb.Expr[int | None, cb.Scalar])
-assert_type(Rates["code"].max(), cb.Expr[str | None, cb.Scalar])
+assert_type(Rates.code.max(), cb.Expr[str | None, cb.Scalar])
 totals = df.select(
     price.len().alias("rows"),
     price.count().alias("present"),
@@ -185,7 +189,7 @@ GROUPED = """
 sales = Sale.DataFrame({
     "shop": ["B", "A", "B"], "units": [1, 3, 2], "price": [1.5, None, 2.5], "enabled": [True, False, True],
 })
-groups = sales.group_by(Sale.shop, maintain_order=True)
+groups = sales.group_by(Sale.shop.alias("shop"), maintain_order=True)
 shops = groups.agg()
 assert_type(shops["shop"], cb.Series[str])
 assert shops["shop"].to_list() == ["B", "A"]
@@ -200,8 +204,8 @@ assert summary.raw.rows() == [("B", 2.0, 3, 2, 2), ("A", None, 3, 0, 1)]
 price_target = Sale.price.to(Sale.price)
 by_price = groups.agg(price_target)
 assert_type(by_price.col(price_target).is_not_null(), cb.Expr[bool])
-assert_type(by_price.select(by_price.col(price_target))["price"], cb.Series[list[float | None]])
-assert by_price["price"].to_list() == [[1.5, 2.5], [None]]
+assert_type(by_price.select(by_price.col(price_target).alias("price"))["price"], cb.Series[list[float | None]])
+assert by_price.raw["price"].to_list() == [[1.5, 2.5], [None]]
 detail = Sale.price.alias("detail")
 explicit = Sale.price.implode().alias("explicit")
 assert_type(Sale.price.implode(), cb.Expr[list[float | None], cb.Scalar])
@@ -223,7 +227,7 @@ assert empty.group_by(Sale.shop).agg(detail).raw.is_empty()
 assert summary.filter(lambda c: c["avg"].is_null())["shop"].to_list() == ["A"]
 known = summary.filter(lambda col: assert_type(col("avg"), cb.Expr[float | None]).is_not_null())
 assert known["shop"].to_list() == ["B"]
-by_flag = flags_df.group_by(Flags.left, maintain_order=True).agg(
+by_flag = flags_df.group_by(Flags.left.alias("left"), maintain_order=True).agg(
     Flags.right.all(ignore_nulls=False).alias("all_right"),
     Flags.right.any(ignore_nulls=False).alias("any_right"),
 )
@@ -236,13 +240,15 @@ LISTS = """
 parcels = Parcel.DataFrame({
     "labels": [["A"], []], "weights": [[1.5, None], []], "counts": [None, [2]], "flags": [[None], None]
 })
-assert_type(parcels["labels"].to_list(), list[list[str]])
+assert_type(parcels[Parcel.labels].to_list(), list[list[str]])
 assert_type(parcels[Parcel.weights], cb.Series[list[float | None]])
-assert_type(parcels.col("counts"), cb.Expr[list[int] | None])
-assert_type(parcels["flags"].to_list(), list[list[bool | None] | None])
-assert parcels["flags"].to_list() == [[None], None]
+assert_type(parcels[Parcel.counts], cb.Series[list[int] | None])
+assert_type(parcels[Parcel.flags].to_list(), list[list[bool | None] | None])
+assert parcels[Parcel.flags].to_list() == [[None], None]
 counts = Parcel.counts.alias("quantities")
-details = parcels.select(Parcel.labels, Parcel.weights, counts, Parcel.flags, Parcel.flags.count().alias("n"))
+details = parcels.select(
+    Parcel.labels, Parcel.weights.alias("weights"), counts, Parcel.flags.alias("flags"), Parcel.flags.count().alias("n")
+)
 assert_type(details["n"], cb.Series[int])
 assert_type(details.col("flags"), cb.Expr[list[bool | None] | None])
 assert_type(details["weights"], cb.Series[list[float | None]])
@@ -250,13 +256,28 @@ assert_type(details["quantities"], cb.Series[list[int] | None])
 present = details.filter(lambda col: col(counts).is_not_null())
 assert present["quantities"].to_list() == [[2]]
 assert_type(present.select(present.col(counts))["quantities"], cb.Series[list[int] | None])
-tags = Tags.DataFrame({"tag ids": [[1, None]], "labels": [["A"]]})
-assert_type(tags.col("tag ids"), cb.Expr[list[int | None]])
-assert_type(tags.select(Tags["labels"])["labels"], cb.Series[list[str]])
-assert tags["tag ids"].to_list() == [[1, None]]
+tags = Tags.DataFrame({"ids": [[1, None]], "labels": [["A"]]})
+assert_type(tags[Tags.ids], cb.Series[list[int | None]])
+assert_type(tags.select(Tags.labels.alias("labels"))["labels"], cb.Series[list[str]])
+assert tags[Tags.ids].to_list() == [[1, None]]
 """
 
 RUNTIME_ONLY = """
+for factory, argument in [(cb.column, pl.Int64), (cb.Schema, {"units": int})]:
+    try:
+        factory(argument)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("Legacy declaration accepted")
+try:
+    class Invalid(cb.Schema):
+        items: cb.Field[list]
+except TypeError:
+    pass
+else:
+    raise AssertionError("Untyped list accepted")
+
 for source, replacement, message in [
     (Sale.units, 0.5, "expected int, got float"),
     (Sale.enabled, 1, "expected bool, got int"),
@@ -290,8 +311,8 @@ for source, target in [
     (Stock.reserved, Stock.units),
     (Stock.available, Stock.reserved),
     (Stock.units, Sale.price),
-    (Parcel.counts, Tags["tag ids"]),
-    (Tags["tag ids"], Parcel.counts),
+    (Parcel.counts, Tags.ids),
+    (Tags.ids, Parcel.counts),
     (Stock.units.to(Stock.reserved).expr, Stock.units),
 ]:
     try:
@@ -321,16 +342,17 @@ else:
 """
 
 
-def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     Path("models.py").write_text(MODELS, encoding="utf-8")
-    subprocess.run([sys.executable, "-m", "colbound.stubgen", "models"], check=True)
-    generate("models", check=True)
     query = Path("query.py")
     valid = QUERY + AGGREGATES + GROUPED + LISTS
     query.write_text(valid + RUNTIME_ONLY, encoding="utf-8")
     subprocess.run([sys.executable, query], check=True)
     errors = [
+        "cb.column(pl.Int64)",
+        'cb.Schema({"units": int})',
+        "cb.generate(Sale)",
         'df.col("tax")',
         "Sale.units.fill_null(0.5)",
         "Sale.enabled.fill_null(1)",
@@ -352,15 +374,13 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         'expanded.col("typo")',
         'expanded["typo"]',
         'tags.col("missing")',
-        'parcels.col("weights").sum()',
+        "Parcel.weights.sum()",
         "Parcel.counts.mean()",
         "Parcel.labels + 1",
-        'Tags.DataFrame({"tag ids": [["A"]], "labels": [["A"]]})',
-        'Tags.DataFrame({"tag ids": [[1]], "labels": [[None]]})',
         'invalid_list: cb.Expr[list[int]] = details.col("quantities")',
         'invalid_item: cb.Series[list[float]] = details["weights"]',
-        'details.col(counts).to(Tags["tag ids"])',
-        'Tags["tag ids"].to(Parcel.counts)',
+        "details.col(counts).to(Tags.ids)",
+        "Tags.ids.to(Parcel.counts)",
         "Stock.available.to(Stock.reserved)",
         "Stock.units.to(Sale.price)",
         'only.col("units")',
@@ -373,12 +393,10 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Sale.shop * 3",
         "Sale.units + Sale.shop",
         "Sale.price / Sale.enabled",
-        'Store.DataFrame({"shop": [1]})',
-        "Store.DataFrame({})",
-        'Rates["missing"]',
-        'integer: cb.Expr[int] = stock.col("available")',
-        'real: cb.Expr[float] = stock.col("units")',
-        'optional: cb.Expr[int | None] = stock.col("units")',
+        "Rates.missing",
+        'integer: cb.Expr[int] = mixed.col("available")',
+        'real: cb.Expr[float] = mixed.col("units")',
+        'optional: cb.Expr[int | None] = mixed.col("units")',
         'Sale.units.eq("A")',
         "Sale.shop.ne_missing(Sale.units)",
         "Sale.price > Sale.shop",
@@ -446,45 +464,21 @@ def _check_types(query: Path, valid: str, errors: list[str]) -> None:
         assert f"query.py:{line}:" in result.stdout, result.stdout
 
 
-def test_check_stale_types_and_protect_handwritten_stubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    model = Path("models.py")
-    model.write_text(MODELS, encoding="utf-8")
-    generate("models")
-    stub = model.with_suffix(".pyi")
-    first = stub.read_bytes()
-    model.write_text(MODELS.replace("units", "count"), encoding="utf-8")
-    with pytest.raises(ValueError, match="stale"):
-        generate("models", check=True)
-    assert stub.read_bytes() == first
-    generate("models")
-    assert stub.read_bytes() != first
-    stub.write_text("class Example: ...", encoding="utf-8")
-    with pytest.raises(ValueError, match="overwrite"):
-        generate("models")
-    assert stub.read_text(encoding="utf-8") == "class Example: ..."
-
-
-DESCRIPTORS = """
+PROJECTION_MODELS = """
 import colbound as cb
-import polars as pl
 
-@cb.generate
 class Sale(cb.Schema):
-    shop = cb.column(pl.String)
-    amount = cb.column(pl.Int64)
-    quantity = cb.column(pl.Int64)
+    shop: cb.String
+    amount: cb.Int64
+    quantity: cb.Int64
 
-@cb.generate
 class Other(cb.Schema):
-    amount = cb.column(pl.Int64)
+    amount: cb.Int64
 
-@cb.generate
 class Invoice(cb.Schema):
     amount: cb.Int64
     note: cb.Field[str | None]
 
-@cb.generate
 class Summary(cb.Schema):
     units: cb.Field[int | None]
     counts: cb.Field[list[int] | None]
@@ -550,28 +544,10 @@ assert batch.raw.row(0) == (12.0, 4, 60.0, 240)
 assert taxed["tax"].to_list() == [12.0]
 """
 
-ENHANCED = """
-assert_type(by_shop["units"], cb.Series[list[int | None]])
-assert_type(lists["counts"], cb.Series[list[int] | None])
-assert_type(lists["items"], cb.Series[list[int | None]])
-assert_type(lists["optional"], cb.Series[list[int | None] | None])
-assert_type(invoice["amount"], cb.Series[int])
-assert_type(invoice.col("note"), cb.Expr[str | None])
-assert_type(invoice.select(Invoice.note)["note"], cb.Series[str | None])
-assert_type(grouped.col(detail), cb.Column[Literal["quantity"], list[int]])
-assert_type(grouped.col(subtotal), cb.Column[Literal["amount"], int])
-assert_type(df.col("quantity"), cb.Expr[int])
-assert_type(taxed["amount"], cb.Series[int])
-assert_type(only["amount"], cb.Series[int])
-assert_type(mixed["amount"], cb.Series[int])
-assert only["amount"].to_list() == [120]
-"""
 
-
-def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_model_and_projection_types(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    model = Path("models.py")
-    model.write_text(DESCRIPTORS, encoding="utf-8")
+    Path("models.py").write_text(PROJECTION_MODELS, encoding="utf-8")
     query = Path("query.py")
     invalid = [
         "units.expr.to(Sale.quantity)",
@@ -604,17 +580,13 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
         'mixed["quantity"]',
     ]
     _check_types(query, BASIC, [*invalid, 'df.col("quantity")', 'only["amount"]', 'invoice["amount"]'])
-    query.write_text(BASIC + ENHANCED, encoding="utf-8")
+    query.write_text(BASIC, encoding="utf-8")
     subprocess.run([sys.executable, query], check=True)
-    generate("models")
-    assert model.read_text(encoding="utf-8") == DESCRIPTORS
-    subprocess.run([sys.executable, query], check=True)
-    _check_types(query, BASIC + ENHANCED, invalid)
 
 
 def test_wide_projection_and_chained_lookups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    Path("models.py").write_text(DESCRIPTORS, encoding="utf-8")
+    Path("models.py").write_text(PROJECTION_MODELS, encoding="utf-8")
     # A union of 65 distinct output types can widen to Any in Pyright.
     outputs = ", ".join(f'(Sale.amount * {2 if i % 2 == 0 else 0.5}).alias("n{i}")' for i in range(100))
     valid = (
@@ -648,33 +620,3 @@ assert projected["n99"].to_list() == [60.0]
     query.write_text(valid, encoding="utf-8")
     subprocess.run([sys.executable, query], check=True)
     _check_types(query, valid, invalid)
-    generate("models")
-    _check_types(query, valid + ENHANCED, invalid)
-
-
-@pytest.mark.parametrize(
-    "extra",
-    [
-        "class Stock(cb.Schema):\n    n = cb.column(pl.Int64)",
-        "def double(n): return n*2",
-        "COUNT = 1",
-        'from math import pi\n__all__ = ["Sale", "Other", "pi"]',
-        "    def helper(self): return 42",
-    ],
-)
-def test_protect_unmarked_exports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str) -> None:
-    monkeypatch.chdir(tmp_path)
-    model = Path("models.py")
-    model.write_text(DESCRIPTORS + extra, encoding="utf-8")
-    with pytest.raises(ValueError, match="would hide"):
-        generate("models")
-    assert not model.with_suffix(".pyi").exists()
-
-
-def test_unmarked_schemas_are_not_generated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    model = Path("models.py")
-    model.write_text(DESCRIPTORS.replace("@cb.generate", ""), encoding="utf-8")
-    with pytest.raises(ValueError, match="marked"):
-        generate("models")
-    assert not model.with_suffix(".pyi").exists()

@@ -10,8 +10,8 @@ import colbound as cb
 
 
 class Sale(cb.Schema):
-    active = cb.column(pl.Boolean)
-    units = cb.column(pl.Int64)
+    active: cb.Boolean
+    units: cb.Int64
 
 
 @given(st.lists(st.tuples(st.booleans(), st.integers(min_value=0, max_value=10))))

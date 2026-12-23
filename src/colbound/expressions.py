@@ -31,7 +31,6 @@ type _NumberOperand[Shape] = float | _ComparableNumber[Shape] | _NullableCompara
 type _TextOperand[Shape] = str | Expr[str, Shape] | Expr[str | None, Shape] | None
 type _Predicate[Shape] = Expr[bool, Shape] | Expr[bool | None, Shape]
 type _BooleanOperand[Shape] = _Predicate[Shape] | bool
-type _Target[Name: str, Value] = Column[Name, Value] | BoundColumn[object, Value, Name]
 
 # The same dtype families constrain both overloads and runtime cast targets.
 _Integer = pl.Int8 | pl.Int16 | pl.Int32 | pl.Int64 | pl.UInt8 | pl.UInt16 | pl.UInt32 | pl.UInt64
@@ -639,34 +638,32 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     # A descriptor's missing literal name would match even an empty
     # group of names. Keep its model and shape until the frame is known.
     @overload
-    def to[Owner](
-        self, target: BoundColumn[Owner, _Value, Never]
-    ) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
+    def to[Owner](self, target: BoundColumn[Owner, _Value]) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
     @overload
-    def to[Name: str](self, target: _Target[Name, _Value]) -> Named[Name, _Value, _Shape]: ...
+    def to[Name: str](self, target: Column[Name, _Value]) -> Named[Name, _Value, _Shape]: ...
     @overload
     def to[Owner](
-        self, target: BoundColumn[Owner, _Value | None, Never]
+        self, target: BoundColumn[Owner, _Value | None]
     ) -> Named[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
     @overload
-    def to[Name: str](self, target: _Target[Name, _Value | None]) -> Named[Name, _Value | None, _Shape]: ...
+    def to[Name: str](self, target: Column[Name, _Value | None]) -> Named[Name, _Value | None, _Shape]: ...
     @overload
     def to[Owner, Item: _ListItem](
-        self: Expr[list[Item], _Shape], target: BoundColumn[Owner, list[Item | None], Never]
+        self: Expr[list[Item], _Shape], target: BoundColumn[Owner, list[Item | None]]
     ) -> Named[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
     @overload
     def to[Name: str, Item: _ListItem](
-        self: Expr[list[Item], _Shape], target: _Target[Name, list[Item | None]]
+        self: Expr[list[Item], _Shape], target: Column[Name, list[Item | None]]
     ) -> Named[Name, list[Item | None], _Shape]: ...
     @overload
     def to[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
-        target: BoundColumn[Owner, list[Item | None] | None, Never],
+        target: BoundColumn[Owner, list[Item | None] | None],
     ) -> Named[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
     @overload
     def to[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
-        target: _Target[Name, list[Item | None] | None],
+        target: Column[Name, list[Item | None] | None],
     ) -> Named[Name, list[Item | None] | None, _Shape]: ...
     def to[Target](self, target: _Reference[Target]) -> Named[str, Target, _Shape]:
         """Bind to a declared output without converting any values.
@@ -767,7 +764,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
 
 
 class _Implicit[Owner, Shape](str):
-    """Type-only marker for an ungenerated descriptor target."""
+    """Type-only marker for a model field target without a literal name."""
 
     __slots__ = ()
 
@@ -786,28 +783,20 @@ class Column[Name: str, Value](_Reference[Value]):
 
 
 class BoundColumn[Owner, Value, Name: str = Never](_Reference[Value]):
-    """Read a model field. Only generated stubs know its literal name."""
+    """Read a model field whose name is determined at runtime."""
 
     if TYPE_CHECKING:
 
         def _project_type(self) -> tuple[Owner, FieldType[Name, Value]]: ...
 
 
+@dataclass(frozen=True)
 class Descriptor[Value]:
     """Bind one field identity per declaration, shared by all attribute reads."""
 
-    def __init__(self, dtype: object) -> None:
-        self.dtype = dtype
-        self.field: Field | None = None
-
-    def __set_name__(self, owner: type, name: str) -> None:
-        if self.field is not None:
-            raise ValueError(f"Reused column descriptor: {owner.__name__}.{name}")
-        self.field = declare(name, self.dtype)
+    field: Field
 
     def __get__[Owner](self, instance: Owner | None, owner: type[Owner]) -> BoundColumn[Owner, Value]:
-        if self.field is None:
-            raise ValueError("Unbound column descriptor")
         return BoundColumn(read(self.field))
 
 
@@ -857,51 +846,21 @@ type _ListItem = str | int | float | bool | None
 
 
 @overload
-def column(name: type[pl.String], /) -> Descriptor[str]: ...
-@overload
 def column[Name: LiteralString](name: Name, dtype: type[pl.String]) -> Column[Name, str]: ...
-@overload
-def column(name: type[_Integer], /) -> Descriptor[int]: ...
 @overload
 def column[Name: LiteralString](name: Name, dtype: type[_Integer]) -> Column[Name, int]: ...
 @overload
-def column(name: type[pl.Float32 | pl.Float64], /) -> Descriptor[float]: ...
-@overload
 def column[Name: LiteralString](name: Name, dtype: type[pl.Float32 | pl.Float64]) -> Column[Name, float]: ...
-@overload
-def column(name: type[pl.Boolean], /) -> Descriptor[bool]: ...
 @overload
 def column[Name: LiteralString](name: Name, dtype: type[pl.Boolean]) -> Column[Name, bool]: ...
 @overload
-def column[Item: _ListItem](name: type[list[Item]], /) -> Descriptor[list[Item]]: ...
-@overload
 def column[Name: LiteralString, Item: _ListItem](name: Name, dtype: type[list[Item]]) -> Column[Name, list[Item]]: ...
 def column[Item: _ListItem](
-    name: type[pl.DataType | list[Item]] | str, dtype: type[pl.DataType | list[Item]] | None = None
-) -> (
-    Descriptor[list[Item]]
-    | Column[str, list[Item]]
-    | Descriptor[str]
-    | Descriptor[int]
-    | Descriptor[float]
-    | Descriptor[bool]
-    | Column[str, str]
-    | Column[str, int]
-    | Column[str, float]
-    | Column[str, bool]
-):
-    """Declare an input on a schema or create a standalone named column.
+    name: str, dtype: type[pl.DataType | list[Item]]
+) -> Column[str, list[Item]] | Column[str, str] | Column[str, int] | Column[str, float] | Column[str, bool]:
+    """Declare a standalone named column for use with from_polars() or to().
 
     Returns:
-        A descriptor for a dtype alone, or a column for a name and dtype.
-
-    Raises:
-        TypeError: If the arguments do not specify exactly one dtype.
+        A column with the given name and data type.
     """
-    if isinstance(name, str):
-        if dtype is None:
-            raise TypeError("Specify a dtype after the column name")
-        return Column(read(declare(name, dtype)))
-    if dtype is not None:
-        raise TypeError("Expected a single dtype")
-    return Descriptor(name)
+    return Column(read(declare(name, dtype)))

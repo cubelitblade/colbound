@@ -4,28 +4,18 @@ Colbound adds static type checking to Polars queries. The project is under devel
 
 ## Declare a model and query data
 
-In `models.py`, declare fields with `cb.Field[T]`. Each attribute name becomes a column name.
-To require an exact Polars data type, use a shorthand such as `cb.Int64` alongside other fields in the same model.
-
-The optional `@cb.generate` decorator marks a model for type stub generation.
-You can omit it and still use the fields in queries.
+Declare fields with `cb.Field[T]` or an exact Polars data type such as `cb.Int64`.
+You can mix both forms in one model. Each attribute name becomes a column name.
 
 ```python
 import colbound as cb
 
 
-@cb.generate
 class Sale(cb.Schema):
     shop: cb.String
     amount: cb.Int64
     quantity: cb.Field[int]
-```
 
-Import the model in another module. You can read columns, build expressions, and filter rows
-without generating any files.
-
-```python
-from models import Sale
 
 df = Sale.DataFrame({"shop": ["A", "B"], "amount": [120, 40], "quantity": [2, 1]})
 amounts = df[Sale.amount].to_list()  # list[int]
@@ -51,9 +41,6 @@ To specify precision with `Annotated`, use `from typing import Annotated` and `i
 Include `None` in the value type inside `Field` to allow nulls. You must still supply the column.
 Colbound provides `cb.String`, `cb.Boolean`, `cb.Float32`, `cb.Float64`, and the signed and unsigned integer
 types `cb.Int*` and `cb.UInt*` in 8-, 16-, 32-, and 64-bit widths.
-
-You can also declare fields by assignment, as in `amount = cb.column(pl.Int64)`.
-Use either annotations or assignments consistently within each model.
 
 ### Cast values and fill nulls
 
@@ -98,13 +85,13 @@ summary.raw.rows()  # [(5.0, 10.0)]
 
 ## List columns
 
-Use `cb.column(list[T])` to declare a single-level list. Elements can be strings, integers, floats, or Booleans.
+Use `cb.Field[list[T]]` to declare a single-level list. Elements can be strings, integers, floats, or Booleans.
 You can also allow null elements.
 
 ```python
 class Parcel(cb.Schema):
-    labels = cb.column(list[str])
-    weights = cb.column(list[float | None])
+    labels: cb.Field[list[str]]
+    weights: cb.Field[list[float | None]]
 
 
 parcels = Parcel.DataFrame({"labels": [["A"], []], "weights": [[1.5, None], []]})
@@ -115,11 +102,11 @@ result.col(saved)  # Column, an Expr subclass that preserves the name and list[f
 result["measurements"].to_list()  # [[1.5, None], []]
 ```
 
-With annotations or dictionary declarations, the list itself can also be null.
-For example, `cb.Schema({"ids": list[int] | None})` allows a missing list but requires every element to be an integer.
+To allow a null list, put `| None` outside `list` and inside `Field`.
+For example, `cb.Field[list[int] | None]` allows a missing list but requires every element to be an integer.
 Each value in the table represents one row. All four declarations accept an empty list (`[]`).
 
-| Declaration | Accepts `[None]` | Accepts `None` |
+| Value type inside `cb.Field[...]` | Accepts `[None]` | Accepts `None` |
 | --- | --- | --- |
 | `list[int]` | No | No |
 | `list[int \| None]` | Yes | No |
@@ -127,7 +114,7 @@ Each value in the table represents one row. All four declarations accept an empt
 | `list[int \| None] \| None` | Yes | Yes |
 
 Existing integer and floating-point elements retain their original precision. To specify a precise element type,
-use an annotation such as `Annotated[list[int | None], pl.List(pl.Int16)]`. When importing all-null data from
+use `cb.Field[Annotated[list[int | None], pl.List(pl.Int16)]]`. When importing all-null data from
 a Polars DataFrame, specify the element type in Polars to avoid inferring `List(Null)`.
 
 For list columns, `count()` counts non-null lists and `len()` counts rows. Polars 2.0.0 and 2.1.0 raise an exception
@@ -243,7 +230,7 @@ In a `filter()` callback, both `col("revenue")` and `col["revenue"]` return a co
 We recommend parentheses for better column name completion in editors.
 
 You can group directly by `Sale.shop`. The example uses an alias so type checkers recognize `"shop"` in the
-result even without generated stubs. You can add a second key such as `(Sale.quantity > 1).alias("multi")`.
+result. You can add a second key such as `(Sale.quantity > 1).alias("multi")`.
 
 Polars chooses the group order by default. Set `maintain_order=True` to return groups in the order they first
 appear in the input. Calling `by_shop.agg()` with no arguments returns only the keys for each group.
@@ -289,7 +276,7 @@ else:
     report = by_shop.agg(qty.sum().alias("value"), *common)
 ```
 
-Without generated stubs, you can also use `detail = qty.to(Sale.quantity)`. When you read the saved result,
+You can also use `detail = qty.to(Sale.quantity)`. When you read the saved result,
 `df.select(detail).col(detail)` yields an integer column and `by_shop.agg(detail).col(detail)` yields a column
 of integer lists.
 
@@ -297,98 +284,38 @@ Suppose you use `.to()` to target two integer fields on the same model. One is a
 holds the collected values. Type checkers may infer either an integer or a list of integers for each field.
 If you keep only one field, they may also miss an attempt to access the other one.
 Colbound still checks the name and origin at runtime.
-To distinguish the fields precisely, use an explicit alias such as `.alias("quantity")` or generate stubs.
+To distinguish the fields precisely, use an explicit alias such as `.alias("quantity")`.
 
-## Optional column name inference
+## Work with standalone columns
 
-Run these commands from the project root. The generator searches recursively for marked models and writes
-a matching `.pyi` file next to each model file. Regenerate the stubs after changing declarations.
-Use `--check` to detect missing or outdated stubs.
-
-```sh
-uv run python -m colbound.stubgen
-uv run python -m colbound.stubgen --check
-```
-
-The generator scans source files for top-level uses of `@cb.generate` and `Rates = cb.generate(...)`.
-It recognizes direct imports from `colbound` and import aliases. It skips hidden directories, virtual environments,
-build directories, and symbolic links.
-
-**Run these commands only in trusted projects.** Both generation and checking execute the selected model modules
-and their imports.
-
-To process a single file, pass its path or a dotted module name. All three commands below refer to
-`src/playground/models.py` and its stub, `src/playground/models.pyi`. For dotted names, the generator searches
-the current directory first, then `src/`.
-
-```sh
-uv run python -m colbound.stubgen src/playground/models.py
-uv run python -m colbound.stubgen playground.models --check
-uv run python -m colbound.stubgen src.playground.models --check
-```
-
-Stubs let type checkers identify exact column names in modules that import the model.
-Query results stay the same at runtime. With stubs, ty and Pyright can infer the following types.
+Use `cb.column(name, dtype)` and `cb.from_polars()` to validate an existing DataFrame without defining a model.
+This also works for column names that contain spaces. Reuse the same column object when building expressions.
 
 ```python
-quantity = df.col("quantity")  # Expr[int]
-only = df.select(Sale.amount)
-amounts = only["amount"].to_list()  # list[int]
-# Accessing only["quantity"] fails type checking.
-mixed = df.select(Sale.amount, (Sale.quantity * 2).alias("boxes"))
-boxes = mixed["boxes"].to_list()  # list[int]
-```
-
-If the model and its queries share one script, omit `@cb.generate` and use field inference directly.
-To generate stubs, put marked models in a separate module. Type checkers use the stub for the entire module.
-If that module also exposes unmarked public models, functions, or constants, the generator refuses to write
-a stub that would hide those definitions.
-
-You can re-export models from other modules. When you remove the last marker from a module, also remove
-its previously generated stub.
-
-## Other ways to declare inputs
-
-You can also declare inputs with Python type annotations, Polars data types, or dictionaries.
-The following declarations rely on generated stubs for precise static field types.
-
-```python
-from typing import Annotated
-
 import polars as pl
 
 import colbound as cb
 
-
-@cb.generate
-class Item(cb.Schema):
-    shop: str
-    units: int
-    discount: Annotated[float | None, pl.Float32]
-
-
-@cb.generate
-class Stock(cb.Schema):
-    shop = pl.String
-    amount = pl.UInt32
-
-
-Rates = cb.generate(cb.Schema({"tax rate": pl.Float32}))
+price = cb.column("unit price", pl.Float32)
+raw = pl.DataFrame({"unit price": [3.5]}, schema={"unit price": pl.Float32})
+prices = cb.from_polars(raw, price)
+prices.select(price)["unit price"].to_list()  # list[float] -> [3.5]
 ```
 
-Use one declaration style per model. When constructing a frame, Colbound uses the default Polars data types
-for plain Python types. For existing data, `int` accepts integer columns and `float` accepts floating-point columns,
-preserving their original precision. Use `Annotated` to require an exact Polars type.
-Adding `| None` allows null values. The column is still required.
+## Column names and type checking
 
-Dictionaries support column names with spaces, such as `Rates["tax rate"]`. For the declarations above,
-the generated constructors use `TypedDict` to check inputs. Models declared with `cb.column(dtype)`
-continue to accept ordinary mappings.
+Use the model field to read an input column, as in `df[Sale.amount]`. Type checkers know the field's value
+type but cannot infer its literal column name from the annotation. Give projected columns an explicit alias
+to make their names available for subsequent lookups.
+
+```python
+only = df.select(Sale.amount.alias("amount"))
+amounts = only["amount"].to_list()  # list[int]
+```
 
 ## Current limitations
 
 - After `select()`, read results by column name. A projection drops the full input model.
-  Without stubs, `df.select(Sale.shop.alias("shop"))` preserves the name for the type checker.
 - Type checkers can catch direct reads or selections of fields from unrelated models.
   Colbound also checks field origins at runtime when evaluating expressions.
 - `with_columns()` currently only adds columns. Use native Polars to replace an existing column.

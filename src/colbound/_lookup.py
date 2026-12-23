@@ -284,7 +284,7 @@ class _Expressions[
     def __call__(self, name: OptionalBooleanList) -> Expr[list[bool] | None]: ...
     @overload
     def __call__(self, name: OptionalNullableBooleanList) -> Expr[list[bool | None] | None]: ...
-    # Two ungenerated targets can share a model, input type and shape.
+    # Two implicit targets can share a model, input type and shape.
     # Check for both possible stored types before choosing either one.
     @overload
     def __call__[Name: str](

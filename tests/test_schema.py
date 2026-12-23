@@ -8,14 +8,14 @@ import colbound as cb
 
 
 class Sale(cb.Schema):
-    shop: str
-    units: int
-    price: Annotated[float | None, pl.Float32]
+    shop: cb.Field[str]
+    units: cb.Field[int]
+    price: cb.Field[Annotated[float | None, pl.Float32]]
 
 
 class Stock(cb.Schema):
-    shop = pl.String
-    units = pl.UInt32
+    shop: cb.String
+    units: cb.UInt32
 
 
 def test_construct_and_validate_input() -> None:
@@ -80,18 +80,27 @@ def test_exact_field_aliases() -> None:
 
 def test_field_requires_a_matching_python_value_type() -> None:
     with pytest.raises(TypeError, match="Python value type"):
-        cb.Schema({"qty": cb.Field[pl.Int32]})
+
+        class InvalidDtype(cb.Schema):
+            qty: cb.Field[pl.Int32]
+
     with pytest.raises(TypeError, match="Incompatible"):
-        cb.Schema({"qty": cb.Field[Annotated[int, pl.Float32]]})
+
+        class InvalidPrecision(cb.Schema):
+            qty: cb.Field[Annotated[int, pl.Float32]]
 
 
 @pytest.mark.parametrize("dtype", [pl.Int32, pl.UInt64, pl.Int64])
 def test_python_types_preserve_native_precision(dtype: type[pl.DataType]) -> None:
     raw = pl.DataFrame({"units": [2, 3], "rate": [0.5, 1.5]}, schema={"units": dtype, "rate": pl.Float32})
-    schema = cb.Schema({"units": int, "rate": float})
-    df = schema.DataFrame(raw)
+
+    class Trade(cb.Schema):
+        units: cb.Field[int]
+        rate: cb.Field[float]
+
+    df = Trade.DataFrame(raw)
     assert df.raw is raw
-    assert_frame_equal(df.select(schema["units"], schema["rate"]).raw, raw)
+    assert_frame_equal(df.select(Trade.units, Trade.rate).raw, raw)
 
 
 def test_mismatches_are_not_cast_or_silently_discarded() -> None:
@@ -100,7 +109,9 @@ def test_mismatches_are_not_cast_or_silently_discarded() -> None:
     with pytest.raises(TypeError, match="price requires Float32"):
         Sale.DataFrame(pl.DataFrame({"shop": ["A"], "units": [1], "price": [1.5]}))
     with pytest.raises(TypeError, match="units requires"):
-        cb.Schema({"units": int}).DataFrame(pl.DataFrame({"units": [True]}))
+        Sale.DataFrame(
+            pl.DataFrame({"shop": ["A"], "units": [True], "price": [1.5]}, schema_overrides={"price": pl.Float32})
+        )
     with pytest.raises(ValueError, match="units contains nulls"):
         Sale.DataFrame({"shop": ["A"], "units": [None], "price": [None]})
     with pytest.raises(ValueError, match="column names"):
@@ -109,38 +120,47 @@ def test_mismatches_are_not_cast_or_silently_discarded() -> None:
         Stock.DataFrame({"shop": ["A"], "units": [1], "other": [3]})
 
 
-def test_dictionary_references_preserve_column_identity() -> None:
-    schema = cb.Schema({"unit price": pl.Float32})
-    other = cb.Schema({"unit price": pl.Float32})
-    df = schema.DataFrame({"unit price": [3.5]})
-    assert_frame_equal(df.select(schema["unit price"]).raw, df.raw)
+def test_standalone_columns_preserve_identity_for_names_with_spaces() -> None:
+    price = cb.column("unit price", pl.Float32)
+    other = cb.column("unit price", pl.Float32)
+    raw = pl.DataFrame({"unit price": [3.5]}, schema={"unit price": pl.Float32})
+    df = cb.from_polars(raw, price)
+    assert_type(df["unit price"], cb.Series[float])
+    assert_frame_equal(df.select(price).raw, raw)
     with pytest.raises(ValueError, match="Unrelated column"):
-        df.select(other["unit price"])
-    with pytest.raises(KeyError):
-        schema["missing"]
+        df.select(other)
 
 
 def test_reject_invalid_schema() -> None:
-    with pytest.raises(TypeError, match="Incompatible"):
-        cb.Schema({"amount": Annotated[int, pl.Float32]})
     with pytest.raises(TypeError, match="one value type"):
-        cb.Schema({"amount": int | str})
+
+        class Multiple(cb.Schema):
+            amount: cb.Field[int | str]
+
     with pytest.raises(TypeError, match="Unsupported"):
-        cb.Schema({"amount": pl.Date})
+
+        class Unsupported(cb.Schema):
+            amount: cb.Field[bytes]
+
     with pytest.raises(ValueError, match="at least one"):
-        cb.Schema({})
+
+        class Empty(cb.Schema):
+            pass
+
     with pytest.raises(ValueError, match="Reserved"):
-        type("Invalid", (cb.Schema,), {"__annotations__": {"DataFrame": int}})
+        type("Invalid", (cb.Schema,), {"__annotations__": {"DataFrame": cb.Int64}})
+    with pytest.raises(ValueError, match="default value"):
+        type("Invalid", (cb.Schema,), {"__annotations__": {"amount": cb.Int64}, "amount": 1})
 
 
 class Order(cb.Schema):
-    shop = cb.column(pl.String)
-    amount = cb.column(pl.Int64)
-    quantity = cb.column(pl.Int64)
-    paid = cb.column(pl.Boolean)
+    shop: cb.String
+    amount: cb.Int64
+    quantity: cb.Int64
+    paid: cb.Boolean
 
 
-def test_descriptors_preserve_input_and_value_types() -> None:
+def test_fields_preserve_input_and_value_types() -> None:
     df = Order.DataFrame({"shop": ["A", "B"], "amount": [120, 40], "quantity": [2, 1], "paid": [True, False]})
     assert_type(df[Order.shop], cb.Series[str])
     assert_type(df[Order.amount].to_list(), list[int])
@@ -155,9 +175,9 @@ def test_descriptors_preserve_input_and_value_types() -> None:
     assert_frame_equal(df.select(Order.amount).raw, df.raw.select("amount"))
 
 
-def test_descriptor_column_identity() -> None:
+def test_field_column_identity() -> None:
     class Other(cb.Schema):
-        amount = cb.column(pl.Int64)
+        amount: cb.Int64
 
     df = Order.DataFrame({"shop": ["A"], "amount": [2], "quantity": [1], "paid": [True]})
     assert Order.DataFrame(df.raw)[Order.amount].to_list() == [2]
@@ -169,10 +189,14 @@ def test_descriptor_column_identity() -> None:
         Order.DataFrame(df.raw.cast({"amount": pl.Int32}))
 
 
-def test_reject_mixed_declarations() -> None:
-    with pytest.raises(TypeError, match="one declaration style"):
-        type("Mixed", (cb.Schema,), {"amount": cb.column(pl.Int64), "shop": pl.String})
-    with pytest.raises(ValueError, match="Reserved"):
-        type("Invalid", (cb.Schema,), {"DataFrame": cb.column(pl.Int64)})
-    with pytest.raises(TypeError, match="without an explicit name"):
-        type("Named", (cb.Schema,), {"amount": cb.column("amount", pl.Int64)})
+@pytest.mark.parametrize("value", [pl.Int64, pl.Int64(), cb.Int64, cb.column("amount", pl.Int64)])
+def test_reject_assigned_columns(value: object) -> None:
+    with pytest.raises(TypeError, match="Field annotation"):
+        type("Invalid", (cb.Schema,), {"__annotations__": {"shop": cb.String}, "amount": value})
+
+
+def test_require_field_annotations() -> None:
+    with pytest.raises(TypeError, match="Field annotation"):
+
+        class Invalid(cb.Schema):
+            amount: int

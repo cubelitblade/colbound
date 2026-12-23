@@ -1,4 +1,5 @@
 from importlib.resources import files
+from importlib.util import find_spec
 from typing import Literal, assert_type
 
 import polars as pl
@@ -10,6 +11,8 @@ from colbound.frame import FieldType
 
 def test_package_declares_inline_types() -> None:
     assert files(cb).joinpath("py.typed").is_file()
+    assert not hasattr(cb, "generate")
+    assert find_spec("colbound.stubgen") is None
 
 
 def test_installed_field_annotations() -> None:
@@ -66,9 +69,8 @@ def test_installed_list_columns() -> None:
     assert output["items"].to_list() == [[2, 3]]
 
 
-@cb.generate
 class Sale(cb.Schema):
-    amount = cb.column(pl.Int64)
+    amount: cb.Int64
 
 
 def test_installed_model_types() -> None:
@@ -88,11 +90,11 @@ def test_installed_model_types() -> None:
     assert projected.filter(projected.col(doubled) > 100).raw.rows() == [(240,)]
 
 
-def test_ungenerated_target_in_select_and_group_by() -> None:
+def test_implicit_target_in_select_and_group_by() -> None:
     class Order(cb.Schema):
-        code = cb.column(pl.Int64)
-        quantity = cb.column(pl.Int64)
-        total = cb.column(pl.Int64)
+        code: cb.Int64
+        quantity: cb.Int64
+        total: cb.Int64
 
     df = Order.DataFrame({"code": [1, 1, 2], "quantity": [3, 4, 5], "total": [0, 0, 0]})
     qty = Order.quantity
@@ -318,7 +320,7 @@ if __name__ == "__main__":
     test_installed_query_types()
     test_installed_list_columns()
     test_installed_model_types()
-    test_ungenerated_target_in_select_and_group_by()
+    test_implicit_target_in_select_and_group_by()
     test_installed_predicates()
     test_installed_aggregations()
     test_expression_shapes_through_a_helper_and_projection()

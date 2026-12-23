@@ -10,10 +10,10 @@ import colbound as cb
 
 
 class Sale(cb.Schema):
-    shop = cb.column(pl.String)
-    units = cb.column(pl.Int64)
-    price = cb.column(pl.Float64)
-    active = cb.column(pl.Boolean)
+    shop: cb.String
+    units: cb.Int64
+    price: cb.Float64
+    active: cb.Boolean
 
 
 SALES = Sale.DataFrame(

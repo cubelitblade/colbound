@@ -10,11 +10,11 @@ import colbound as cb
 
 
 class Shipment(cb.Schema):
-    quantities = cb.column(list[int | None])
-    labels = cb.column(list[str])
+    quantities: cb.Field[list[int | None]]
+    labels: cb.Field[list[str]]
 
 
-def test_descriptor_and_saved_list_lookup() -> None:
+def test_field_and_saved_list_lookup() -> None:
     data = {"quantities": [[1, None], []], "labels": [["a"], []]}
     df = Shipment.DataFrame(data)
     assert_type(df[Shipment.quantities].to_list(), list[list[int | None]])
@@ -30,16 +30,31 @@ def test_descriptor_and_saved_list_lookup() -> None:
         result.col(Shipment.quantities.alias("saved"))
 
 
+class Required(cb.Schema):
+    items: cb.Field[list[int]]
+
+
+class NullableItems(cb.Schema):
+    items: cb.Field[list[int | None]]
+
+
+class NullableList(cb.Schema):
+    items: cb.Field[list[int] | None]
+
+
+class NullableBoth(cb.Schema):
+    items: cb.Field[list[int | None] | None]
+
+
 @given(st.lists(st.none() | st.lists(st.none() | st.integers(-100, 100), max_size=6), max_size=10))
 def test_list_and_element_nullability(rows: list[list[int | None] | None]) -> None:
     raw = pl.DataFrame({"items": rows}, schema={"items": pl.List(pl.Int16)})
-    for annotation, outer, inner in (
-        (list[int], False, False),
-        (list[int | None], False, True),
-        (list[int] | None, True, False),
-        (list[int | None] | None, True, True),
+    for schema, outer, inner in (
+        (Required, False, False),
+        (NullableItems, False, True),
+        (NullableList, True, False),
+        (NullableBoth, True, True),
     ):
-        schema = cb.Schema({"items": annotation})
         if not outer and None in rows:
             with pytest.raises(ValueError, match="items contains nulls"):
                 schema.DataFrame(raw)
@@ -49,14 +64,14 @@ def test_list_and_element_nullability(rows: list[list[int | None] | None]) -> No
         else:
             df = schema.DataFrame(raw)
             assert df.raw is raw
-            assert_frame_equal(df.select(schema["items"]).raw, raw)
+            assert_frame_equal(df.select(schema.items.alias("items")).raw, raw)
 
 
 def test_physical_list_dtypes_and_empty_construction() -> None:
     class Model(cb.Schema):
-        flags: list[bool | None] | None
-        costs: Annotated[list[float | None], pl.List(pl.Float32)]
-        counts: list[Annotated[int, pl.Int16]]
+        flags: cb.Field[list[bool | None] | None]
+        costs: cb.Field[Annotated[list[float | None], pl.List(pl.Float32)]]
+        counts: cb.Field[list[Annotated[int, pl.Int16]]]
 
     df = Model.DataFrame({"flags": [None, [None]], "costs": [[], [None]], "counts": [[], []]})
     assert df.raw.dtypes == [pl.List(pl.Boolean), pl.List(pl.Float32), pl.List(pl.Int16)]
@@ -64,26 +79,34 @@ def test_physical_list_dtypes_and_empty_construction() -> None:
     assert empty.raw.schema == df.raw.schema
     with pytest.raises(TypeError, match="costs requires"):
         Model.DataFrame(df.raw.cast({"costs": pl.List(pl.Float64)}))
-    exact = cb.Schema({"counts": pl.List(pl.Int16)})
-    assert exact.DataFrame({"counts": [[]]}).raw.dtypes == [pl.List(pl.Int16)]
+
+    class Exact(cb.Schema):
+        counts: cb.Field[Annotated[list[int], pl.List(pl.Int16)]]
+
+    assert Exact.DataFrame({"counts": [[]]}).raw.dtypes == [pl.List(pl.Int16)]
     with pytest.raises(ValueError, match="null elements"):
-        exact.DataFrame({"counts": [[None]]})
+        Exact.DataFrame({"counts": [[None]]})
 
 
 @pytest.mark.parametrize("dtype", [pl.List(pl.Boolean), pl.List(pl.Null), pl.List(pl.List(pl.Int64)), pl.Int64])
 def test_reject_wrong_element_type_even_when_empty(dtype: pl.DataType | type[pl.DataType]) -> None:
     raw = pl.DataFrame(schema={"items": dtype})
     with pytest.raises(TypeError, match="items requires"):
-        cb.Schema({"items": list[int]}).DataFrame(raw)
+        Required.DataFrame(raw)
 
 
 @pytest.mark.parametrize(
     "annotation",
-    [list, list[list[int]], list[int | str], pl.List(pl.Date), Annotated[list[str], pl.List(pl.Int32)]],
+    [
+        cb.Field[list[list[int]]],
+        cb.Field[list[int | str]],
+        cb.Field[Annotated[list[int], pl.List(pl.Date)]],
+        cb.Field[Annotated[list[str], pl.List(pl.Int32)]],
+    ],
 )
 def test_invalid_list_declarations(annotation: object) -> None:
     with pytest.raises(TypeError, match=r"Unsupported|one value type|Incompatible"):
-        cb.Schema({"items": annotation})
+        type("Invalid", (cb.Schema,), {"__annotations__": {"items": annotation}})
 
 
 def test_mixed_batches_and_group_keys() -> None:

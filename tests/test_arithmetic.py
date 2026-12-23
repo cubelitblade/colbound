@@ -8,9 +8,9 @@ import colbound as cb
 
 
 class Sale(cb.Schema):
-    price = cb.column(pl.Float32)
-    qty = cb.column(pl.Int32)
-    shipping = cb.column(pl.Float64)
+    price: cb.Float32
+    qty: cb.Int32
+    shipping: cb.Float64
 
 
 SALES = Sale.DataFrame({"price": [10.5, 15.0, 12.0], "qty": [1, 3, 0], "shipping": [1.0, 2.0, 0.0]})

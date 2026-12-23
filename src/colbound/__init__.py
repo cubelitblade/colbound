@@ -7,7 +7,7 @@ import polars as pl
 from .expressions import Column, Expr, Named, Rows, Scalar, column
 from .expressions import Descriptor as Field
 from .frame import Columns, Frame, GroupBy, Series, from_polars
-from .schema import Schema, generate
+from .schema import Schema
 
 # Keep the Python value visible to checkers and the exact dtype available to Schema.
 Boolean = Field[Annotated[bool, pl.Boolean]]
@@ -49,5 +49,4 @@ __all__ = [
     "UInt64",
     "column",
     "from_polars",
-    "generate",
 ]
