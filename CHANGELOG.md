@@ -6,6 +6,8 @@ Public releases use their release dates.
 
 ## Unreleased
 
+## 0.1.0.dev5 - 2026-12-23
+
 ### Added
 
 - Declare fields with `cb.Field[T]` or shorthand types such as `cb.Int64` and query them without generating stubs.
