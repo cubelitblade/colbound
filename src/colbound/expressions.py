@@ -363,6 +363,32 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         raw = self.plan.raw.cast(dtype, strict=strict)
         return Expr(Plan(raw, self.plan.inputs, dtype.to_python(), nullable=self.plan.nullable or not strict))
 
+    def fill_null[Value: (bool, int, float, str)](
+        self: Expr[Value, _Shape] | Expr[Value | None, _Shape], value: Value
+    ) -> Expr[Value, _Shape]:
+        """Replace nulls with a scalar of the same Python type, leaving NaN unchanged.
+
+        Args:
+            value: A bool, int, float or str matching the expression. Use 0.0 for floats.
+
+        Returns:
+            A non-null expression with the original row or aggregation shape.
+            Polars may widen the physical integer dtype to hold the replacement.
+
+        Raises:
+            TypeError: For list expressions or a replacement of a different type.
+        """
+        expected = self.plan.value_type
+        if isinstance(expected, ListType):
+            raise TypeError("Cannot fill nulls in list expressions")
+        # Python permits bool where int is expected and int where float is expected.
+        if type(value) is not expected:
+            raise TypeError(
+                f"fill_null expected {expected.__name__}, got {type(value).__name__}. "
+                "Convert the replacement explicitly or cast the expression first."
+            )
+        return Expr(Plan(self.plan.raw.fill_null(value), self.plan.inputs, expected))
+
     def is_null(self) -> Expr[bool, _Shape]:
         return Expr(Plan(self.plan.raw.is_null(), self.plan.inputs, bool))
 

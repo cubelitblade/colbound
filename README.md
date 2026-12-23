@@ -55,9 +55,11 @@ types `cb.Int*` and `cb.UInt*` in 8-, 16-, 32-, and 64-bit widths.
 You can also declare fields by assignment, as in `amount = cb.column(pl.Int64)`.
 Use either annotations or assignments consistently within each model.
 
-### Cast values
+### Cast values and fill nulls
 
-Convert string quantities to integers and keep unparseable values as nulls.
+Suppose quantities arrive as strings and some unit prices are missing. This query treats unparseable quantities
+as zero. It also calculates two average prices. The first treats missing prices as zero, and the second averages
+only known prices.
 
 ```python
 import polars as pl
@@ -71,8 +73,16 @@ class Order(cb.Schema):
 
 
 orders = Order.DataFrame({"quantity": ["2", "unknown"], "price": [10.0, None]})
-qty = Order.quantity.cast(pl.Int64, strict=False)
-orders.select(qty.alias("qty"))["qty"].to_list()  # list[int | None] -> [2, None]
+qty = Order.quantity.cast(pl.Int64, strict=False).fill_null(0)
+price = Order.price.fill_null(0.0)
+amounts = orders.select((qty * price).alias("amount"))
+amounts["amount"].to_list()  # list[float] -> [20.0, 0.0]
+
+summary = orders.select(
+    price.mean().alias("including_zero"),
+    Order.price.mean().fill_null(0.0).alias("known_only"),
+)
+summary.raw.rows()  # [(5.0, 10.0)]
 ```
 
 - `cast()` accepts Polars integer types from 8 to 64 bits, floating-point types, Booleans, and strings.
@@ -80,6 +90,11 @@ orders.select(qty.alias("qty"))["qty"].to_list()  # list[int | None] -> [2, None
   an error when the query runs. With `strict=False`, invalid values become null and the result type includes `None`.
   Both modes truncate the fractional part when converting floats to integers.
   Polars cannot cast strings directly to Booleans.
+- `fill_null()` takes a single value of the same Python type as the column. Use `0.0` for floats, `0` for integers,
+  and `False` for Booleans. Colbound rejects mismatched types when you build the expression, even if a type checker
+  accepts them. Existing `NaN` values remain unchanged. Polars may widen an integer column to fit the replacement.
+- Filling nulls before `mean()` includes the replacements in the average. An empty frame still yields null.
+  Filling nulls after `mean()` supplies a default only when there are no non-null values. The result type is `float`.
 
 ## List columns
 

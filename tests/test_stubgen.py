@@ -60,6 +60,10 @@ assert_type(df["price"].to_list(), list[float | None])
 converted = df.select(Sale.units.cast(pl.Float32).to(Sale.price))
 assert_type(converted["price"], cb.Series[float | None])
 assert converted["price"].to_list() == [2.0]
+filled = df.select(Sale.price.fill_null(0.0).alias("price"), Sale.price.mean().fill_null(0.0).alias("avg"))
+assert_type(filled["price"], cb.Series[float])
+assert_type(filled["avg"], cb.Series[float])
+assert filled.raw.rows() == [(0.0, 0.0)]
 subtotal = df.select((Sale.units * Sale.price).alias("subtotal"))
 assert_type(subtotal["subtotal"].to_list(), list[float | None])
 assert subtotal["subtotal"].to_list() == [None]
@@ -253,6 +257,20 @@ assert tags["tag ids"].to_list() == [[1, None]]
 """
 
 RUNTIME_ONLY = """
+for source, replacement, message in [
+    (Sale.units, 0.5, "expected int, got float"),
+    (Sale.enabled, 1, "expected bool, got int"),
+    (Sale.shop, 0, "expected str, got int"),
+    (Stock.reserved, None, "expected int, got NoneType"),
+    (Stock.reserved, Stock.units, "expected int, got"),
+    (Parcel.counts, [], "list expressions"),
+]:
+    try:
+        source.fill_null(replacement)
+    except TypeError as exc:
+        assert message in str(exc)
+    else:
+        raise AssertionError("Invalid fill accepted")
 for source, dtype, message in [
     (Sale.shop, pl.Boolean, "String to Boolean"),
     (Sale.shop, pl.Boolean(), "String to Boolean"),
@@ -314,6 +332,12 @@ def test_stub_consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     subprocess.run([sys.executable, query], check=True)
     errors = [
         'df.col("tax")',
+        "Sale.units.fill_null(0.5)",
+        "Sale.enabled.fill_null(1)",
+        "Sale.shop.fill_null(0)",
+        "Stock.reserved.fill_null(None)",
+        "Stock.reserved.fill_null(Stock.units)",
+        "Parcel.counts.fill_null([])",
         "Sale.shop.cast(pl.Boolean)",
         "Sale.shop.cast(pl.Boolean(), strict=False)",
         "Sale.shop.cast(bool)",

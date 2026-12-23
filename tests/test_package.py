@@ -41,6 +41,9 @@ def test_installed_query_types() -> None:
     assert_type(converted["quantity"], cb.Series[float])
     assert_type(converted["small"], cb.Series[int | None])
     assert converted.raw.dtypes == [pl.Float32, pl.UInt8]
+    filled = converted.select(converted.col("small").fill_null(0).alias("count"))
+    assert_type(filled["count"].to_list(), list[int])
+    assert filled["count"].to_list() == [1, 2]
 
 
 def test_installed_list_columns() -> None:
