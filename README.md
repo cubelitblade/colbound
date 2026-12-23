@@ -4,22 +4,21 @@ Colbound adds static type checking to Polars queries. The project is under devel
 
 ## Declare a model and query data
 
-In `models.py`, declare fields with `cb.column(dtype)`. Each attribute name becomes a column name.
+In `models.py`, declare fields with `cb.Field[T]`. Each attribute name becomes a column name.
+To require an exact Polars data type, use a shorthand such as `cb.Int64` alongside other fields in the same model.
 
 The optional `@cb.generate` decorator marks a model for type stub generation.
 You can omit it and still use the fields in queries.
 
 ```python
-import polars as pl
-
 import colbound as cb
 
 
 @cb.generate
 class Sale(cb.Schema):
-    shop = cb.column(pl.String)
-    amount = cb.column(pl.Int64)
-    quantity = cb.column(pl.Int64)
+    shop: cb.String
+    amount: cb.Int64
+    quantity: cb.Field[int]
 ```
 
 Import the model in another module. You can read columns, build expressions, and filter rows
@@ -35,8 +34,26 @@ tax_values = taxed["tax"].to_list()  # list[float] -> [12.0]
 ```
 
 You can also use `Sale.DataFrame(raw)` to validate an existing Polars DataFrame.
-The column names, order, and Polars data types must match the declaration exactly.
-Validation leaves the data unchanged.
+The column names and their order must match the declaration. In this example, `quantity` accepts any integer
+width, while `amount` requires `Int64`. Validation leaves the data unchanged.
+
+### Field types and nulls
+
+| Declaration | Accepted values in an existing column |
+| --- | --- |
+| `cb.Field[int]` | Integers of any width, no nulls |
+| `cb.Field[float \| None]` | Floating-point values of any precision, including nulls |
+| `cb.Float32` | Float32 only, no nulls |
+| `cb.Field[Annotated[float \| None, pl.Float32]]` | Float32 only, including nulls |
+| `cb.Field[list[int \| None]]` | Lists of integers with nullable elements |
+
+To specify precision with `Annotated`, use `from typing import Annotated` and `import polars as pl`.
+Include `None` in the value type inside `Field` to allow nulls. You must still supply the column.
+Colbound provides `cb.String`, `cb.Boolean`, `cb.Float32`, `cb.Float64`, and the signed and unsigned integer
+types `cb.Int*` and `cb.UInt*` in 8-, 16-, 32-, and 64-bit widths.
+
+You can also declare fields by assignment, as in `amount = cb.column(pl.Int64)`.
+Use either annotations or assignments consistently within each model.
 
 ## List columns
 

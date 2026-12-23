@@ -2,7 +2,7 @@
 
 from annotationlib import get_annotations
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING, Never, get_args, get_origin
 
 import polars as pl
 
@@ -29,10 +29,18 @@ class _Constructor[Owner]:
         return Frame[Owner](raw, Columns(self.fields))
 
 
+def _field(name: str, annotation: object) -> Field:
+    if get_origin(annotation) is Descriptor:
+        (annotation,) = get_args(annotation)
+        if is_dtype(annotation):
+            raise TypeError(f"{name} requires a Python value type inside Field, got {annotation!r}")
+    return declare(name, annotation)
+
+
 def _fields(declarations: Mapping[str, object]) -> tuple[Field, ...]:
     if not declarations:
         raise ValueError("Expected at least one column")
-    return tuple(declare(name, value) for name, value in declarations.items())
+    return tuple(_field(name, value) for name, value in declarations.items())
 
 
 def _model_fields(model: type) -> tuple[Field, ...]:

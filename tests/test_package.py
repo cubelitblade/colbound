@@ -12,6 +12,19 @@ def test_package_declares_inline_types() -> None:
     assert files(cb).joinpath("py.typed").is_file()
 
 
+def test_installed_field_annotations() -> None:
+    class Purchase(cb.Schema):
+        quantity: cb.Int64
+        price: cb.Field[float]
+
+    df = Purchase.DataFrame({"quantity": [2], "price": [1.5]})
+    assert_type(df[Purchase.quantity], cb.Series[int])
+    priced = df.with_columns((Purchase.quantity * Purchase.price).alias("total"))
+    assert_type(priced[Purchase.price], cb.Series[float])
+    assert_type(priced["total"], cb.Series[float])
+    assert priced["total"].to_list() == [3.0]
+
+
 def test_installed_query_types() -> None:
     units = cb.column("units", pl.Int64)
     orders = cb.from_polars(pl.DataFrame({"units": [1, 2]}), units)
@@ -194,6 +207,7 @@ def test_small_projections_preserve_name_value_pairs() -> None:
 
 if __name__ == "__main__":
     test_package_declares_inline_types()
+    test_installed_field_annotations()
     test_installed_query_types()
     test_installed_list_columns()
     test_installed_model_types()

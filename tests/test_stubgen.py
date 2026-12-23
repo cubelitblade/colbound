@@ -400,12 +400,22 @@ class Sale(cb.Schema):
 @cb.generate
 class Other(cb.Schema):
     amount = cb.column(pl.Int64)
+
+@cb.generate
+class Invoice(cb.Schema):
+    amount: cb.Int64
+    note: cb.Field[str | None]
 """
 
 BASIC = """
 from typing import Literal, assert_type
 import colbound as cb
-from models import Sale, Other
+from models import Invoice, Sale, Other
+
+invoice = Invoice.DataFrame({"amount": [120], "note": [None]})
+assert_type(invoice[Invoice.amount], cb.Series[int])
+assert_type(invoice[Invoice.note], cb.Series[str | None])
+assert invoice[Invoice.note].to_list() == [None]
 
 data = {"shop": ["a"], "amount": [120], "quantity": [2]}
 df = Sale.DataFrame(data)
@@ -443,6 +453,9 @@ assert taxed["tax"].to_list() == [12.0]
 """
 
 ENHANCED = """
+assert_type(invoice["amount"], cb.Series[int])
+assert_type(invoice.col("note"), cb.Expr[str | None])
+assert_type(invoice.select(Invoice.note)["note"], cb.Series[str | None])
 assert_type(grouped.col(detail), cb.Column[Literal["quantity"], list[int]])
 assert_type(grouped.col(subtotal), cb.Column[Literal["amount"], int])
 assert_type(df.col("quantity"), cb.Expr[int])
@@ -459,6 +472,8 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
     model.write_text(DESCRIPTORS, encoding="utf-8")
     query = Path("query.py")
     invalid = [
+        "invoice[Sale.amount]",
+        'invoice["missing"]',
         "df[Other.amount]",
         "grouped.col(detail).sum()",
         "grouped.col(detail).implode()",
@@ -482,7 +497,7 @@ def test_opt_in_enhances_existing_queries(tmp_path: Path, monkeypatch: pytest.Mo
         'only["typo"]',
         'mixed["quantity"]',
     ]
-    _check_types(query, BASIC, [*invalid, 'df.col("quantity")', 'only["amount"]'])
+    _check_types(query, BASIC, [*invalid, 'df.col("quantity")', 'only["amount"]', 'invoice["amount"]'])
     query.write_text(BASIC + ENHANCED, encoding="utf-8")
     subprocess.run([sys.executable, query], check=True)
     generate("models")

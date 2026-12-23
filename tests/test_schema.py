@@ -27,6 +27,64 @@ def test_construct_and_validate_input() -> None:
     assert Stock.DataFrame({"shop": ["A"], "units": [2]}).raw.dtypes == [pl.String, pl.UInt32]
 
 
+class Shipment(cb.Schema):
+    shop: cb.String
+    quantity: cb.Field[int]
+    price: cb.Field[Annotated[float | None, pl.Float32]]
+    paid: cb.Boolean
+    items: cb.Field[list[int | None] | None]
+
+
+def test_field_annotations_preserve_precision_and_nullability() -> None:
+    raw = pl.DataFrame(
+        {
+            "shop": ["A", "B"],
+            "quantity": [2, 4],
+            "price": [1.5, None],
+            "paid": [True, False],
+            "items": [[1, None], None],
+        },
+        schema_overrides={"quantity": pl.UInt16, "price": pl.Float32},
+    )
+    df = Shipment.DataFrame(raw)
+    assert df.raw is raw
+    assert_type(df[Shipment.shop], cb.Series[str])
+    assert_type(df[Shipment.quantity], cb.Series[int])
+    assert_type(df[Shipment.price], cb.Series[float | None])
+    assert_type(df[Shipment.paid], cb.Series[bool])
+    assert_type(df[Shipment.items], cb.Series[list[int | None] | None])
+    assert df[Shipment.items].to_list() == [[1, None], None]
+    priced = df.filter(Shipment.paid).with_columns((Shipment.quantity * Shipment.price).alias("total"))
+    assert_type(priced["total"], cb.Series[float | None])
+    assert priced["total"].to_list() == [3.0]
+    with pytest.raises(TypeError, match="price requires Float32"):
+        Shipment.DataFrame(raw.cast({"price": pl.Float64}))
+
+
+def test_exact_field_aliases() -> None:
+    class Numbers(cb.Schema):
+        signed: cb.Int8
+        unsigned: cb.UInt32
+        real: cb.Float64
+
+    df = Numbers.DataFrame({"signed": [-1], "unsigned": [2], "real": [0.5]})
+    assert df.raw.dtypes == [pl.Int8, pl.UInt32, pl.Float64]
+    assert_type(df[Numbers.signed], cb.Series[int])
+    assert_type(df[Numbers.unsigned], cb.Series[int])
+    assert_type(df[Numbers.real], cb.Series[float])
+    with pytest.raises(TypeError, match="signed requires Int8"):
+        Numbers.DataFrame(df.raw.cast({"signed": pl.Int64}))
+    with pytest.raises(ValueError, match="real contains nulls"):
+        Numbers.DataFrame({"signed": [1], "unsigned": [2], "real": [None]})
+
+
+def test_field_requires_a_matching_python_value_type() -> None:
+    with pytest.raises(TypeError, match="Python value type"):
+        cb.Schema({"qty": cb.Field[pl.Int32]})
+    with pytest.raises(TypeError, match="Incompatible"):
+        cb.Schema({"qty": cb.Field[Annotated[int, pl.Float32]]})
+
+
 @pytest.mark.parametrize("dtype", [pl.Int32, pl.UInt64, pl.Int64])
 def test_python_types_preserve_native_precision(dtype: type[pl.DataType]) -> None:
     raw = pl.DataFrame({"units": [2, 3], "rate": [0.5, 1.5]}, schema={"units": dtype, "rate": pl.Float32})
