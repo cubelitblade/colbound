@@ -6,6 +6,8 @@ Public releases use their release dates.
 
 ## Unreleased
 
+## 0.1.0.dev4 - 2026-12-23
+
 ### Added
 
 - `Rows` and `Scalar` distinguish row expressions from reductions.
