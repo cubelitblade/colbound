@@ -17,6 +17,11 @@ Public releases use their release dates.
 - Type inference now preserves the association between column names and value types when you select multiple
   columns or aggregate by group.
 
+### Fixed
+
+- For nullable Boolean columns, the inferred return type of `all()` and `any()` now includes `None` when
+  the value of `ignore_nulls` is known only at runtime.
+
 ## 0.1.0.dev4 - 2026-12-23
 
 ### Added

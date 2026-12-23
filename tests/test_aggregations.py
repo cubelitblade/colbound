@@ -91,6 +91,44 @@ def test_empty_summary() -> None:
     assert result.raw.dtypes == [pl.Float32, pl.Float32, pl.String, pl.Int16, pl.Boolean, pl.Boolean]
 
 
+@pytest.mark.parametrize("skip", [True, False])
+def test_dynamic_null_skipping_survives_projection_and_binding(*, skip: bool) -> None:
+    class Payment(cb.Schema):
+        shop: cb.String
+        paid: cb.Field[bool | None]
+
+    class Summary(cb.Schema):
+        complete: cb.Field[bool | None]
+        flags: cb.Field[list[bool | None]]
+
+    df = Payment.DataFrame({"shop": ["A", "A", "B", "B"], "paid": [True, None, False, None]})
+    paid = Payment.paid
+    complete = paid.all(ignore_nulls=skip)
+    some = paid.any(ignore_nulls=skip)
+    assert_type(complete, cb.Expr[bool | None, cb.Scalar])
+    assert_type(some, cb.Expr[bool | None, cb.Scalar])
+    assert_type(paid.all(), cb.Expr[bool, cb.Scalar])
+    assert_type(paid.any(ignore_nulls=True), cb.Expr[bool, cb.Scalar])
+    assert_type(paid.is_null().any(ignore_nulls=skip), cb.Expr[bool, cb.Scalar])
+
+    groups = df.group_by(Payment.shop, maintain_order=True)
+    all_paid = complete.alias("all")
+    any_paid = some.alias("any")
+    assert_type(df.select(all_paid)["all"], cb.Series[bool | None])
+    assert_type(df.with_columns(any_paid).col("any"), cb.Expr[bool | None])
+    result = groups.agg(all_paid, any_paid, paid.count().alias("known"))
+    assert_type(result["all"], cb.Series[bool | None])
+    assert_type(result["any"].to_list(), list[bool | None])
+    assert result["all"].to_list() == ([True, False] if skip else [None, False])
+    assert result["any"].to_list() == ([True, False] if skip else [True, None])
+
+    rebound = result.select(result.col("all").to(Summary.complete))
+    assert rebound.raw["complete"].equals(result.raw["all"])
+    flags = complete.implode().to(Summary.flags)
+    assert df.filter(Payment.shop == "A").select(flags).raw.rows() == [([True if skip else None],)]
+    assert groups.agg(complete.to(Summary.complete)).raw["complete"].equals(result.raw["all"])
+
+
 def test_nullable_binding_still_checks_physical_dtype() -> None:
     class Target(cb.Schema):
         total: cb.Field[Annotated[int | None, pl.Int32]]
