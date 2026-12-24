@@ -19,6 +19,8 @@ Public releases use their release dates.
 - Removed single-argument `cb.column(dtype)`, bare annotations, assigned Polars data types, and dictionary
   schemas. Declare model fields with `cb.Field[T]` or a shorthand such as `cb.Int64`. For standalone columns,
   use `cb.column(name, dtype)` with `cb.from_polars()`.
+- Removed the public `Columns` and `GroupBy` types. Let the type checker infer the parameter type in
+  `filter(lambda col: ...)` and the return type of `group_by()`. Both calls work as before.
 
 ## 0.1.0.dev5 - 2026-12-23
 

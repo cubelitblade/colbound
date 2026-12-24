@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 import polars as pl
 
 from ._fields import Field, ListType
-from ._lookup import Batch, Columns, FieldType, ListBatch, Series, _Expressions, _Layout, _SeriesLookup
+from ._lookup import Batch, FieldType, ListBatch, Series, _Columns, _Expressions, _Layout, _SeriesLookup
 from .expressions import BoundColumn, Column, Expr, Named, Plan, Rows, Scalar, _ListItem, _Predicate
 
 if TYPE_CHECKING:
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from polars.dataframe.group_by import GroupBy as PolarsGroupBy
 
 
-__all__ = ["Columns", "FieldType", "Frame", "GroupBy", "Input", "Series", "from_polars"]
+__all__ = ["FieldType", "Frame", "Input", "Series", "from_polars"]
 
 
 class _Projectable(Protocol):
@@ -158,7 +158,7 @@ type _ListInputs[
 
 
 def _resolve_outputs(
-    columns: Columns[object], outputs: Sequence[_Projectable], existing: tuple[Field, ...] = ()
+    columns: _Columns[object], outputs: Sequence[_Projectable], existing: tuple[Field, ...] = ()
 ) -> tuple[list[pl.Expr], tuple[Field, ...]]:
     fields = list(existing)
     names = {field.name for field in fields}
@@ -197,7 +197,7 @@ class _View[Owner, Layout]:
     """Expose the whole layout covariantly for lookup, even though *Fields is invariant."""
 
     raw: pl.DataFrame
-    columns: Columns[object]
+    columns: _Columns[object]
 
     def __post_init__(self) -> None:
         _validate(self.raw, self.columns.fields)
@@ -211,7 +211,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     The leading None keeps the empty layout concrete for type inference.
     """
 
-    columns: Columns[tuple[None, *Fields]]
+    columns: _Columns[tuple[None, *Fields]]
 
     @property
     def _lookup[
@@ -298,7 +298,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ]:
         return _SeriesLookup(self.raw, self.columns)
 
-    # As with Columns, specialize the lookup before accepting the user's key.
+    # As with _Columns, specialize the lookup before accepting the user's key.
     __getitem__ = _lookup
 
     @property
@@ -385,7 +385,9 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ]:
         return _Expressions(self.columns)
 
-    def filter(self, predicate: _FilterPredicate | Callable[[Columns[tuple[None, *Fields]]], _FilterPredicate]) -> Self:
+    def filter(
+        self, predicate: _FilterPredicate | Callable[[_Columns[tuple[None, *Fields]]], _FilterPredicate]
+    ) -> Self:
         expr = predicate if isinstance(predicate, Expr) else predicate(self.columns)
         return type(self)(self.raw.filter(self.columns.resolve(expr.plan)), self.columns)
 
@@ -402,7 +404,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     @overload
     def group_by[Name: str, Value](
         self, *by: *_NonEmpty[_Output[Owner, Name, Value]], maintain_order: bool = False
-    ) -> GroupBy[FieldType[Name, Value]]: ...
+    ) -> _GroupBy[FieldType[Name, Value]]: ...
     @overload
     def group_by[
         Text: str = Never,
@@ -419,7 +421,9 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
         maintain_order: bool = False,
-    ) -> GroupBy[Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]]: ...
+    ) -> _GroupBy[
+        Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+    ]: ...
     @overload
     def group_by[
         Text: str = Never,
@@ -471,7 +475,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             ]
         ],
         maintain_order: bool = False,
-    ) -> GroupBy[
+    ) -> _GroupBy[
         Batch[
             Text,
             Integer,
@@ -508,7 +512,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         if not by:
             raise ValueError("Expected at least one grouping key")
         keys, fields = _resolve_outputs(self.columns, by)
-        return GroupBy[object](self.raw.group_by(*keys, maintain_order=maintain_order), self.columns, fields)
+        return _GroupBy[object](self.raw.group_by(*keys, maintain_order=maintain_order), self.columns, fields)
 
     # Keep up to three fields in order. For four to six, infer a union of the
     # stored fields for lookup. Match the batch overloads first for wider calls
@@ -629,7 +633,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     def select[Stored](self, *outputs: *_FourOrMore[_Projection[Owner, Stored]]) -> Frame[None, Stored]: ...
     def select(self, *outputs: _Projectable) -> _View[None, object]:
         raw, fields = self._project(outputs, keep=False)
-        return Frame[None](raw, Columns(fields))
+        return Frame[None](raw, _Columns(fields))
 
     @overload
     def with_columns[First](self, first: _Projection[Owner, First], /) -> Frame[Owner, *Fields, First]: ...
@@ -752,7 +756,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ) -> Frame[Owner, *Fields, Stored]: ...
     def with_columns(self, *outputs: _Projectable) -> _View[Owner, object]:
         raw, fields = self._project(outputs, keep=True)
-        return type(self)(raw, Columns(fields))
+        return type(self)(raw, _Columns(fields))
 
 
 type _Aggregates[
@@ -831,11 +835,11 @@ def _grouped_field(field: Field, dtype: pl.DataType) -> Field:
 @dataclass(frozen=True)
 class _Grouping:
     _groups: PolarsGroupBy
-    _columns: Columns[object]
+    _columns: _Columns[object]
     _keys: tuple[Field, ...]
 
 
-class GroupBy[*Keys](_Grouping):
+class _GroupBy[*Keys](_Grouping):
     """Resolve aggregates against the input and preserve the grouping keys in the output."""
 
     @overload
@@ -975,7 +979,7 @@ class GroupBy[*Keys](_Grouping):
         result = self._groups.agg(*exprs)
         schema = result.schema
         outputs = tuple(_grouped_field(field, schema[field.name]) for field in fields[len(self._keys) :])
-        return Frame[None](result, Columns(self._keys + outputs))
+        return Frame[None](result, _Columns(self._keys + outputs))
 
 
 @overload
@@ -1098,4 +1102,4 @@ def from_polars(raw: pl.DataFrame, *columns: _Projectable) -> _View[None, object
     if not columns or not all(isinstance(c, Column) for c in columns):
         raise TypeError("Expected input columns")
     fields = tuple(column.project()[0] for column in columns)
-    return Frame[None](raw, Columns(fields))
+    return Frame[None](raw, _Columns(fields))

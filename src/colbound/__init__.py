@@ -6,7 +6,7 @@ import polars as pl
 
 from .expressions import Column, Expr, Named, Rows, Scalar, column
 from .expressions import Descriptor as Field
-from .frame import Columns, Frame, GroupBy, Series, from_polars
+from .frame import Frame, Series, from_polars
 from .schema import Schema
 
 # Keep the Python value visible to checkers and the exact dtype available to Schema.
@@ -26,13 +26,11 @@ Float64 = Field[Annotated[float, pl.Float64]]
 __all__ = [
     "Boolean",
     "Column",
-    "Columns",
     "Expr",
     "Field",
     "Float32",
     "Float64",
     "Frame",
-    "GroupBy",
     "Int8",
     "Int16",
     "Int32",

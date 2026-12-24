@@ -234,7 +234,7 @@ class _Expressions[
     OptionalBooleanList: str,
     OptionalNullableBooleanList: str,
 ]:
-    columns: Columns[object]
+    columns: _Columns[object]
 
     @overload
     def __call__(self, name: Text) -> Expr[str]: ...
@@ -441,7 +441,7 @@ class _SeriesLookup[
     OptionalNullableBooleanList: str,
 ]:
     raw: pl.DataFrame
-    columns: Columns[object]
+    columns: _Columns[object]
 
     @overload
     def __call__[Value](self, name: BoundColumn[Owner, Value, str]) -> Series[Value]: ...
@@ -538,7 +538,7 @@ class _SeriesLookup[
 
 
 @dataclass(frozen=True)
-class Columns[Layout]:
+class _Columns[Layout]:
     fields: tuple[Field, ...]
 
     def field(self, name: str) -> Field:
@@ -585,7 +585,7 @@ class Columns[Layout]:
         OptionalBooleanList: str = Never,
         OptionalNullableBooleanList: str = Never,
     ](
-        self: Columns[
+        self: _Columns[
             _Layout[
                 Text,
                 Integer,

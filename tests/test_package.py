@@ -15,6 +15,12 @@ def test_package_declares_inline_types() -> None:
     assert find_spec("colbound.stubgen") is None
 
 
+def test_query_helpers_are_private() -> None:
+    for name in ("Columns", "GroupBy"):
+        assert name not in cb.__all__
+        assert not hasattr(cb, name)
+
+
 def test_installed_field_annotations() -> None:
     class Purchase(cb.Schema):
         quantity: cb.Int64
@@ -178,7 +184,7 @@ def test_expression_shapes_through_a_helper_and_projection() -> None:
 def test_installed_group_by() -> None:
     df = Sale.DataFrame({"amount": [120, 40, 80]})
     grouped = df.group_by((Sale.amount > 50).alias("large"), maintain_order=True)
-    assert_type(grouped, cb.GroupBy[FieldType[Literal["large"], bool]])
+    assert_type(grouped.agg(), cb.Frame[None, FieldType[Literal["large"], bool]])
     total = Sale.amount.sum().alias("total")
     summary = grouped.agg(total)
     assert_type(summary["large"], cb.Series[bool])
@@ -316,6 +322,7 @@ def test_field_sets_and_wide_batches_compose() -> None:
 
 if __name__ == "__main__":
     test_package_declares_inline_types()
+    test_query_helpers_are_private()
     test_installed_field_annotations()
     test_installed_query_types()
     test_installed_list_columns()

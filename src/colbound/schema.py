@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, get_args, get_origin
 import polars as pl
 
 from ._fields import Field, declare, is_dtype
+from ._lookup import _Columns
 from .expressions import Column, Descriptor
-from .frame import Columns, Frame
+from .frame import Frame
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -26,7 +27,7 @@ class _Constructor[Owner]:
             if data.keys() != schema.keys():
                 raise ValueError("Expected exactly the declared column names")
             raw = pl.DataFrame(data, schema=schema)
-        return Frame[Owner](raw, Columns(self.fields))
+        return Frame[Owner](raw, _Columns(self.fields))
 
 
 def _model_fields(model: type) -> tuple[Field, ...]:
