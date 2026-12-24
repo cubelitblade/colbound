@@ -120,6 +120,29 @@ a Polars DataFrame, specify the element type in Polars to avoid inferring `List(
 For list columns, `count()` counts non-null lists and `len()` counts rows. Polars 2.0.0 and 2.1.0 raise an exception
 when you call `min()` or `max()` on `List(Int16)`. Polars 2.2.0 supports both operations.
 
+## Bind a result to a declared field
+
+Use `alias("name")` to name a calculation. Use `bind(target)` when the result must match a model field
+or a standalone column. Binding uses the target's name, identity, and nullability. It leaves the values
+unchanged. Use `cast()` first if the data type needs to change.
+
+```python
+import polars as pl
+
+
+class Report(cb.Schema):
+    total: cb.Float64
+
+
+total = Sale.amount.sum().cast(pl.Float64).bind(Report.total)
+report = df.select(total)
+report.raw.rows()  # [(160.0,)]
+```
+
+Colbound checks value types and nullability when you call `bind()`. It checks the physical dtype
+when the query runs. A non-nullable result can bind to a nullable field of the same kind.
+For lists, the list and its elements have separate nullability requirements.
+
 ## Read saved results
 
 Name a calculation with `alias()`, then pass the named expression to the result frame's `col()` method.
@@ -129,7 +152,7 @@ recalculate it on the doubled amount.
 ```python
 tax = (Sale.amount * 0.1).alias("tax")
 taxed = df.with_columns(tax)
-doubled = taxed.select((Sale.amount * 2).to(Sale.amount), taxed.col(tax))
+doubled = taxed.select((Sale.amount * 2).bind(Sale.amount), taxed.col(tax))
 
 saved = doubled.select(doubled.col(tax))  # Read the saved tax amounts [12.0, 4.0]
 updated = doubled.select(tax)  # Recalculate tax using the doubled amounts, yielding [24.0, 8.0]
@@ -294,11 +317,11 @@ else:
     report = by_shop.agg(qty.sum().alias("value"), *common)
 ```
 
-You can also use `detail = qty.to(Sale.quantity)`. When you read the saved result,
+You can also use `detail = qty.bind(Sale.quantity)`. When you read the saved result,
 `df.select(detail).col(detail)` yields an integer column and `by_shop.agg(detail).col(detail)` yields a column
 of integer lists.
 
-Suppose you use `.to()` to target two integer fields on the same model. One is a grouping key and the other
+Suppose you use `.bind()` to target two integer fields on the same model. One is a grouping key and the other
 holds the collected values. Type checkers may infer either an integer or a list of integers for each field.
 If you keep only one field, they may also miss an attempt to access the other one.
 Colbound still checks the name and origin at runtime.

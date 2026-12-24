@@ -56,7 +56,7 @@ from models import Flags, Parcel, Rates, Sale, Stock, Store, Tags
 df = Sale.DataFrame({"shop": ["A"], "units": [2], "price": [None], "enabled": [True]})
 assert_type(df[Sale.units], cb.Series[int])
 assert_type(df[Sale.price].to_list(), list[float | None])
-target = Sale.units.cast(pl.Float32).to(Sale.price)
+target = Sale.units.cast(pl.Float32).bind(Sale.price)
 converted = df.select(target)
 assert_type(converted.col(target).is_null(), cb.Expr[bool])
 assert converted.raw["price"].to_list() == [2.0]
@@ -201,7 +201,7 @@ assert_type(summary["shop"], cb.Series[str])
 assert_type(summary.col("avg"), cb.Expr[float | None])
 assert_type(summary["total"], cb.Series[int])
 assert summary.raw.rows() == [("B", 2.0, 3, 2, 2), ("A", None, 3, 0, 1)]
-price_target = Sale.price.to(Sale.price)
+price_target = Sale.price.bind(Sale.price)
 by_price = groups.agg(price_target)
 assert_type(by_price.col(price_target).is_not_null(), cb.Expr[bool])
 assert_type(by_price.select(by_price.col(price_target).alias("price"))["price"], cb.Series[list[float | None]])
@@ -320,10 +320,10 @@ for source, target in [
     (Stock.units, Sale.price),
     (Parcel.counts, Tags.ids),
     (Tags.ids, Parcel.counts),
-    (Stock.units.to(Stock.reserved).expr, Stock.units),
+    (Stock.units.bind(Stock.reserved).expr, Stock.units),
 ]:
     try:
-        source.to(target)
+        source.bind(target)
     except TypeError as exc:
         assert "Incompatible output" in str(exc)
     else:
@@ -361,6 +361,7 @@ def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         'cb.Schema({"units": int})',
         "cb.generate(Sale)",
         "from colbound import Named",
+        "Sale.units.to(Stock.units)",
         "from colbound import Columns",
         "from colbound import GroupBy",
         'df.col("tax")',
@@ -377,9 +378,9 @@ def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Sale.units.cast(pl.Date)",
         "Sale.units.cast(pl.List(pl.Int64))",
         "Parcel.counts.cast(pl.Int64)",
-        "Sale.units.cast(pl.Int8, strict=False).to(Sale.units)",
-        "Sale.price.cast(pl.Int64).to(Sale.units)",
-        "Sale.units.cast(pl.Float32).to(Sale.units)",
+        "Sale.units.cast(pl.Int8, strict=False).bind(Sale.units)",
+        "Sale.price.cast(pl.Int64).bind(Sale.units)",
+        "Sale.units.cast(pl.Float32).bind(Sale.units)",
         'details["counts"]',
         'expanded.col("typo")',
         'expanded["typo"]',
@@ -389,10 +390,10 @@ def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Parcel.labels + 1",
         'invalid_list: cb.Expr[list[int]] = details.col("quantities")',
         'invalid_item: cb.Series[list[float]] = details["weights"]',
-        "details.col(counts).to(Tags.ids)",
-        "Tags.ids.to(Parcel.counts)",
-        "Stock.available.to(Stock.reserved)",
-        "Stock.units.to(Sale.price)",
+        "details.col(counts).bind(Tags.ids)",
+        "Tags.ids.bind(Parcel.counts)",
+        "Stock.available.bind(Stock.reserved)",
+        "Stock.units.bind(Sale.price)",
         'only.col("units")',
         "Sale.missing",
         "df.select(Store.shop)",
@@ -508,17 +509,17 @@ assert invoice[Invoice.note].to_list() == [None]
 
 data = {"shop": ["a"], "amount": [120], "quantity": [2]}
 df = Sale.DataFrame(data)
-units = Sale.quantity.to(Summary.units)
+units = Sale.quantity.bind(Summary.units)
 assert_type(units.expr, cb.Expr[int | None])
-counts = Sale.quantity.implode().to(Summary.counts)
-items = Sale.quantity.implode().to(Summary.items)
-optional = Sale.quantity.implode().to(Summary.optional)
+counts = Sale.quantity.implode().bind(Summary.counts)
+items = Sale.quantity.implode().bind(Summary.items)
+optional = Sale.quantity.implode().bind(Summary.optional)
 assert_type(counts.expr, cb.Expr[list[int] | None, cb.Scalar])
 assert_type(items.expr, cb.Expr[list[int | None], cb.Scalar])
 assert_type(optional.expr, cb.Expr[list[int | None] | None, cb.Scalar])
 lists = df.select(counts, items, optional)
 assert lists.raw.rows() == [([2], [2], [2])]
-assert lists.select(lists.col(counts).to(Summary.optional)).raw.rows() == [([2],)]
+assert lists.select(lists.col(counts).bind(Summary.optional)).raw.rows() == [([2],)]
 by_shop = df.group_by(Sale.shop).agg(units)
 assert by_shop.raw.rows() == [("a", [2])]
 assert_type(df[Sale.amount], cb.Series[int])
@@ -527,8 +528,8 @@ taxed = df.with_columns((Sale.amount * 0.1).alias("tax"))
 assert_type(taxed[Sale.amount], cb.Series[int])
 assert_type(taxed["tax"], cb.Series[float])
 only = df.select(Sale.amount)
-detail = Sale.quantity.to(Sale.quantity)
-subtotal = Sale.amount.sum().to(Sale.amount)
+detail = Sale.quantity.bind(Sale.quantity)
+subtotal = Sale.amount.sum().bind(Sale.amount)
 grouped = df.group_by(Sale.shop).agg(detail, subtotal)
 assert_type(grouped.col(subtotal).sum(), cb.Expr[int, cb.Scalar])
 assert grouped.select(grouped.col(detail), grouped.col(subtotal)).raw.rows() == [([2], 120)]
@@ -560,10 +561,10 @@ def test_model_and_projection_types(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     Path("models.py").write_text(PROJECTION_MODELS, encoding="utf-8")
     query = Path("query.py")
     invalid = [
-        "units.expr.to(Sale.quantity)",
-        "Summary.units.to(Sale.quantity)",
-        "Summary.counts.to(Summary.items)",
-        "Summary.items.to(Summary.counts)",
+        "units.expr.bind(Sale.quantity)",
+        "Summary.units.bind(Sale.quantity)",
+        "Summary.counts.bind(Summary.items)",
+        "Summary.items.bind(Summary.counts)",
         "invoice[Sale.amount]",
         'invoice["missing"]',
         "df[Other.amount]",

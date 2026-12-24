@@ -643,34 +643,36 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     # A descriptor's missing literal name would match even an empty
     # group of names. Keep its model and shape until the frame is known.
     @overload
-    def to[Owner](self, target: _ModelColumn[Owner, _Value]) -> NamedExpr[_Implicit[Owner, _Shape], _Value, _Shape]: ...
+    def bind[Owner](
+        self, target: _ModelColumn[Owner, _Value]
+    ) -> NamedExpr[_Implicit[Owner, _Shape], _Value, _Shape]: ...
     @overload
-    def to[Name: str](self, target: Column[Name, _Value]) -> NamedExpr[Name, _Value, _Shape]: ...
+    def bind[Name: str](self, target: Column[Name, _Value]) -> NamedExpr[Name, _Value, _Shape]: ...
     @overload
-    def to[Owner](
+    def bind[Owner](
         self, target: _ModelColumn[Owner, _Value | None]
     ) -> NamedExpr[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
     @overload
-    def to[Name: str](self, target: Column[Name, _Value | None]) -> NamedExpr[Name, _Value | None, _Shape]: ...
+    def bind[Name: str](self, target: Column[Name, _Value | None]) -> NamedExpr[Name, _Value | None, _Shape]: ...
     @overload
-    def to[Owner, Item: _ListItem](
+    def bind[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape], target: _ModelColumn[Owner, list[Item | None]]
     ) -> NamedExpr[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
     @overload
-    def to[Name: str, Item: _ListItem](
+    def bind[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape], target: Column[Name, list[Item | None]]
     ) -> NamedExpr[Name, list[Item | None], _Shape]: ...
     @overload
-    def to[Owner, Item: _ListItem](
+    def bind[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
         target: _ModelColumn[Owner, list[Item | None] | None],
     ) -> NamedExpr[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
     @overload
-    def to[Name: str, Item: _ListItem](
+    def bind[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
         target: Column[Name, list[Item | None] | None],
     ) -> NamedExpr[Name, list[Item | None] | None, _Shape]: ...
-    def to[Target](self, target: _ColumnRef[Target]) -> NamedExpr[str, Target, _Shape]:
+    def bind[Target](self, target: _ColumnRef[Target]) -> NamedExpr[str, Target, _Shape]:
         """Bind to a declared output without converting any values.
 
         Returns:
@@ -877,7 +879,7 @@ def column[Name: LiteralString, Item: _ListItem](name: Name, dtype: type[list[It
 def column[Item: _ListItem](
     name: str, dtype: type[pl.DataType | list[Item]]
 ) -> Column[str, list[Item]] | Column[str, str] | Column[str, int] | Column[str, float] | Column[str, bool]:
-    """Declare a standalone named column for use with from_polars() or to().
+    """Declare a standalone named column for use with from_polars() or bind().
 
     Returns:
         A column with the given name and data type.

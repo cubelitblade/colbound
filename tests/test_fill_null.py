@@ -84,9 +84,9 @@ def test_physical_dtypes_nan_and_literal_strings() -> None:
     )
     assert result["label"].to_list() == ["x", "count"]
     assert result.raw["rate"].is_nan().to_list() == [True, False]
-    assert df.select(Reading.count.fill_null(0).to(Output.count)).raw.rows() == [(1,), (0,)]
+    assert df.select(Reading.count.fill_null(0).bind(Output.count)).raw.rows() == [(1,), (0,)]
     with pytest.raises(TypeError, match="count requires Int8, got Int16"):
-        df.select(widened.to(Output.count))
+        df.select(widened.bind(Output.count))
 
 
 def test_fill_checks_numeric_types_even_when_the_checker_allows_them() -> None:

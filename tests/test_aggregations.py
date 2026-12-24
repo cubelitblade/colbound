@@ -122,11 +122,11 @@ def test_dynamic_null_skipping_survives_projection_and_binding(*, skip: bool) ->
     assert result["all"].to_list() == ([True, False] if skip else [None, False])
     assert result["any"].to_list() == ([True, False] if skip else [True, None])
 
-    rebound = result.select(result.col("all").to(Summary.complete))
+    rebound = result.select(result.col("all").bind(Summary.complete))
     assert rebound.raw["complete"].equals(result.raw["all"])
-    flags = complete.implode().to(Summary.flags)
+    flags = complete.implode().bind(Summary.flags)
     assert df.filter(Payment.shop == "A").select(flags).raw.rows() == [([True if skip else None],)]
-    assert groups.agg(complete.to(Summary.complete)).raw["complete"].equals(result.raw["all"])
+    assert groups.agg(complete.bind(Summary.complete)).raw["complete"].equals(result.raw["all"])
 
 
 def test_nullable_binding_still_checks_physical_dtype() -> None:
@@ -135,7 +135,7 @@ def test_nullable_binding_still_checks_physical_dtype() -> None:
 
     units = cb.column("units", pl.Int64)
     df = cb.from_polars(pl.DataFrame({"units": [1, 2]}), units)
-    total = units.sum().to(Target.total)
+    total = units.sum().bind(Target.total)
     with pytest.raises(TypeError, match="total requires Int32, got Int64"):
         df.select(total)
 

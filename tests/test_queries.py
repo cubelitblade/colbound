@@ -58,7 +58,7 @@ def test_mean(values: list[int]) -> None:
 
 def test_named_lookup_reads_the_saved_value_instead_of_recomputing() -> None:
     tax = (Sale.amount * 0.1).alias("tax")
-    doubled = (Sale.amount * 2).to(Sale.amount)
+    doubled = (Sale.amount * 2).bind(Sale.amount)
     enriched = SALES.with_columns(tax)
     out = enriched.select(doubled, enriched.col(tax))
     assert_type(out["amount"].to_list(), list[int])
@@ -85,7 +85,7 @@ def test_explicit_float_output_and_unusual_names() -> None:
     rate = cb.column("rate", pl.Float64)
     frame = cb.from_polars(pl.DataFrame({"rate": [0.5, 1.5]}), rate)
     total = cb.column("tax paid", pl.Float64)
-    result = frame.select((rate * 2).to(total), (rate + rate).alias("filter"))
+    result = frame.select((rate * 2).bind(total), (rate + rate).alias("filter"))
     assert_type(result["tax paid"].to_list(), list[float])
     assert result["tax paid"].to_list() == [1.0, 3.0]
     assert result.filter(lambda s: s["filter"] > 2)["filter"].to_list() == [3.0]

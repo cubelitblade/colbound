@@ -83,7 +83,7 @@ def test_installed_list_columns() -> None:
     items = cb.column("items", list[int | None])
     raw = pl.DataFrame({"items": [[1, None], []]}, schema={"items": pl.List(pl.Int16)})
     df = cb.from_polars(raw, items)
-    copy = df.col("items").to(cb.column("copy", list[int | None]))
+    copy = df.col("items").bind(cb.column("copy", list[int | None]))
     result = df.select(copy)
     assert_type(result.col(copy), cb.Column[Literal["copy"], list[int | None]])
     assert_type(result["copy"].to_list(), list[list[int | None]])
@@ -91,7 +91,7 @@ def test_installed_list_columns() -> None:
 
     required = cb.column("quantities", pl.Int16)
     orders = cb.from_polars(pl.DataFrame({"quantities": [2, 3]}, schema={"quantities": pl.Int16}), required)
-    collected = required.implode().to(items)
+    collected = required.implode().bind(items)
     assert_type(collected, cb.NamedExpr[Literal["items"], list[int | None], cb.Scalar])
     output = orders.select(collected)
     assert_type(output["items"], cb.Series[list[int | None]])
@@ -134,10 +134,23 @@ def test_installed_model_types() -> None:
     assert_type(taxed[Sale.amount], cb.Series[int])
     assert_type(taxed["tax"], cb.Series[float])
     assert taxed["tax"].to_list() == [12.0]
-    doubled = (Sale.amount * 2).to(Sale.amount)
+    doubled = (Sale.amount * 2).bind(Sale.amount)
     projected = df.select(doubled)
     assert_type(projected.col(doubled), cb.Column[_Implicit[Sale, cb.Rows], int])
     assert projected.filter(projected.col(doubled) > 100).raw.rows() == [(240,)]
+
+
+def test_bind_preserves_target_constraints() -> None:
+    class Report(cb.Schema):
+        total: cb.Field[float | None]
+
+    df = Sale.DataFrame({"amount": [120, 40]})
+    total = Sale.amount.sum().cast(pl.Float64).bind(target=Report.total)
+    assert_type(total.expr, cb.Expr[float | None, cb.Scalar])
+    report = df.select(total)
+    assert_type(report.col(total).is_null(), cb.Expr[bool])
+    assert report.raw.rows() == [(160.0,)]
+    assert not hasattr(cb.Expr, "to")
 
 
 def test_implicit_target_in_select_and_group_by() -> None:
@@ -148,8 +161,8 @@ def test_implicit_target_in_select_and_group_by() -> None:
 
     df = Order.DataFrame({"code": [1, 1, 2], "quantity": [3, 4, 5], "total": [0, 0, 0]})
     qty = Order.quantity
-    detail = qty.to(Order.quantity)
-    total = qty.sum().to(Order.total)
+    detail = qty.bind(Order.quantity)
+    total = qty.sum().bind(Order.total)
     assert_type(df.select(detail).col(detail), cb.Column[_Implicit[Order, cb.Rows], int])
     groups = df.group_by(Order.code, maintain_order=True)
     only = groups.agg(detail)
@@ -160,7 +173,7 @@ def test_implicit_target_in_select_and_group_by() -> None:
     assert_type(result.col("avg"), cb.Expr[float | None])
     assert result.filter(lambda c: c(total) > 5).select(result.col(detail)).raw.rows() == [([3, 4],)]
 
-    key = Order.code.to(Order.code)
+    key = Order.code.bind(Order.code)
     ambiguous = df.group_by(key, maintain_order=True).agg(detail)
     assert_type(
         ambiguous.col(key), cb.Column[_Implicit[Order, cb.Rows], int] | cb.Column[_Implicit[Order, cb.Rows], list[int]]
@@ -211,7 +224,7 @@ def test_expression_shapes_through_a_helper_and_projection() -> None:
     total = add_one(Sale.amount.sum())
     assert_type(per_row, cb.Expr[int])
     assert_type(total, cb.Expr[int, cb.Scalar])
-    assert_type(total.to(Sale.amount), cb.NamedExpr[_Implicit[Sale, cb.Scalar], int, cb.Scalar])
+    assert_type(total.bind(Sale.amount), cb.NamedExpr[_Implicit[Sale, cb.Scalar], int, cb.Scalar])
     named = total.alias("total")
     assert_type(named, cb.NamedExpr[Literal["total"], int, cb.Scalar])
     only = df.select(named)
@@ -373,6 +386,7 @@ if __name__ == "__main__":
     test_installed_list_columns()
     test_named_expression_helpers()
     test_installed_model_types()
+    test_bind_preserves_target_constraints()
     test_implicit_target_in_select_and_group_by()
     test_installed_predicates()
     test_installed_aggregations()

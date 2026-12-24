@@ -14,6 +14,8 @@ Public releases use their release dates.
 
 ### Changed
 
+- Renamed `Expr.to()` to `Expr.bind()`. Replace `expr.to(target)` with `expr.bind(target)`.
+  Binding checks the output against a declared field. Use `cast()` for conversions.
 - Renamed `cb.Named` to `cb.NamedExpr`. Update imports and return annotations. The name, value type,
   and shape parameters keep their original order.
 - The class behind `cb.Field[T]` is now named `Field`. Replace direct imports of `Descriptor` with

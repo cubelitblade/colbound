@@ -49,7 +49,7 @@ def test_invalid_values_raise_or_become_null() -> None:
     with pytest.raises(pl.exceptions.InvalidOperationError):
         df.select(Order.code.cast(pl.Int64).alias("parsed"))
     with pytest.raises(pl.exceptions.InvalidOperationError):
-        df.select(Order.quantity.cast(pl.Int8).to(Output.quantity))
+        df.select(Order.quantity.cast(pl.Int8).bind(Output.quantity))
 
     parsed = Order.code.cast(pl.Int64, strict=False)
     assert_type(parsed, cb.Expr[int | None])
@@ -74,8 +74,8 @@ def test_dynamic_strictness_preserves_nullable_output(*, strict: bool) -> None:
     assert_type(total, cb.Expr[float | None, cb.Scalar])
     result = df.select(parsed.alias("number"))
     assert_type(result.col("number"), cb.Expr[int | None])
-    assert result.select(result.col("number").to(Output.parsed)).raw.rows() == [(42,)]
-    assert df.select(parsed.to(Output.parsed)).raw.rows() == [(42,)]
+    assert result.select(result.col("number").bind(Output.parsed)).raw.rows() == [(42,)]
+    assert df.select(parsed.bind(Output.parsed)).raw.rows() == [(42,)]
 
 
 def test_conversion_preserves_shape_and_changes_physical_dtype() -> None:
@@ -87,8 +87,8 @@ def test_conversion_preserves_shape_and_changes_physical_dtype() -> None:
     assert_type(total, cb.Expr[float, cb.Scalar])
     assert_type(mean, cb.Expr[int | None, cb.Scalar])
     with pytest.raises(TypeError, match="quantity requires Int8, got Int64"):
-        df.select(Order.quantity.to(Output.quantity))
-    assert df.select(small.to(Output.quantity)).raw.dtypes == [pl.Int8]
+        df.select(Order.quantity.bind(Output.quantity))
+    assert df.select(small.bind(Output.quantity)).raw.dtypes == [pl.Int8]
     result = df.group_by(Order.code, maintain_order=True).agg(
         small.alias("items"), total.alias("total"), mean.alias("avg")
     )

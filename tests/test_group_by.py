@@ -147,7 +147,7 @@ def test_materialized_list_does_not_rebind_original_scalar_expression() -> None:
     shop = cb.column("shop", pl.String)
     raw = SALES.raw.select("shop", "qty")
     df = cb.from_polars(raw, shop, qty)
-    original = qty.to(qty)
+    original = qty.bind(qty)
     out = df.group_by(shop, maintain_order=True).agg(original)
     assert_type(out.col(original), cb.Column[Literal["qty"], list[int]])
     assert out.select(out.col(original))["qty"].to_list() == [[1, 2], [3]]
