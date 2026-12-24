@@ -5,12 +5,12 @@ from typing import TYPE_CHECKING, Generic, Literal, LiteralString, Never, TypeVa
 
 import polars as pl
 
-from ._fields import _FieldSpec, _ListType, declare
+from ._fields import _declare_field, _FieldSpec, _ListType
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ._lookup import FieldType
+    from ._lookup import _FieldType
 
 
 class Rows:
@@ -21,25 +21,25 @@ class Scalar(Rows):
     """An expression that reduces its input to a single value per group."""
 
 
-type _NumberExpr[Shape] = Expr[int, Shape] | Expr[float, Shape]
-type _NullableNumberExpr[Shape] = Expr[int | None, Shape] | Expr[float | None, Shape]
-type _NumericExpr[Shape] = _NumberExpr[Shape] | _NullableNumberExpr[Shape]
+type _RequiredNumericExpr[Shape] = Expr[int, Shape] | Expr[float, Shape]
+type _NullableNumericExpr[Shape] = Expr[int | None, Shape] | Expr[float | None, Shape]
+type _NumericExpr[Shape] = _RequiredNumericExpr[Shape] | _NullableNumericExpr[Shape]
 # Polars also compares Boolean and numeric operands with one another.
-type _ComparableNumber[Shape] = _NumberExpr[Shape] | Expr[bool, Shape]
-type _NullableComparableNumber[Shape] = _NullableNumberExpr[Shape] | Expr[bool | None, Shape]
+type _ComparableNumber[Shape] = _RequiredNumericExpr[Shape] | Expr[bool, Shape]
+type _NullableComparableNumber[Shape] = _NullableNumericExpr[Shape] | Expr[bool | None, Shape]
 type _NumberOperand[Shape] = float | _ComparableNumber[Shape] | _NullableComparableNumber[Shape] | None
 type _TextOperand[Shape] = str | Expr[str, Shape] | Expr[str | None, Shape] | None
 type _Predicate[Shape] = Expr[bool, Shape] | Expr[bool | None, Shape]
 type _BooleanOperand[Shape] = _Predicate[Shape] | bool
 
 # The same dtype families constrain both overloads and runtime cast targets.
-_Integer = pl.Int8 | pl.Int16 | pl.Int32 | pl.Int64 | pl.UInt8 | pl.UInt16 | pl.UInt32 | pl.UInt64
-_Float = pl.Float32 | pl.Float64
-_CastType = _Integer | _Float | pl.Boolean | pl.String
-type _DType[T] = type[T] | T
-type _RequiredValue[Shape] = _ComparableNumber[Shape] | Expr[str, Shape]
-type _NullableValue[Shape] = _NullableComparableNumber[Shape] | Expr[str | None, Shape]
-type _CastExpr[Shape] = _RequiredValue[Shape] | _NullableValue[Shape]
+_IntegerDType = pl.Int8 | pl.Int16 | pl.Int32 | pl.Int64 | pl.UInt8 | pl.UInt16 | pl.UInt32 | pl.UInt64
+_FloatDType = pl.Float32 | pl.Float64
+_CastTarget = _IntegerDType | _FloatDType | pl.Boolean | pl.String
+type _DTypeArg[T] = type[T] | T
+type _RequiredCastExpr[Shape] = _ComparableNumber[Shape] | Expr[str, Shape]
+type _NullableCastExpr[Shape] = _NullableComparableNumber[Shape] | Expr[str | None, Shape]
+type _CastExpr[Shape] = _RequiredCastExpr[Shape] | _NullableCastExpr[Shape]
 
 # Expr is invariant. Keep the constrained parameter alongside the concrete
 # cases so each implementation accepts every overload without widening to Any.
@@ -299,47 +299,53 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     # Polars has no direct string-to-Boolean cast, even with strict=False.
     @overload
     def cast(
-        self: _ComparableNumber[_Shape], dtype: _DType[pl.Boolean], *, strict: Literal[True] = True
+        self: _ComparableNumber[_Shape], dtype: _DTypeArg[pl.Boolean], *, strict: Literal[True] = True
     ) -> Expr[bool, _Shape]: ...
     @overload
     def cast(
-        self: _ComparableNumber[_Shape], dtype: _DType[pl.Boolean], *, strict: bool
+        self: _ComparableNumber[_Shape], dtype: _DTypeArg[pl.Boolean], *, strict: bool
     ) -> Expr[bool | None, _Shape]: ...
     @overload
     def cast(
-        self: _NullableComparableNumber[_Shape], dtype: _DType[pl.Boolean], *, strict: bool = True
+        self: _NullableComparableNumber[_Shape], dtype: _DTypeArg[pl.Boolean], *, strict: bool = True
     ) -> Expr[bool | None, _Shape]: ...
     @overload
     def cast(
-        self: _RequiredValue[_Shape], dtype: _DType[_Integer], *, strict: Literal[True] = True
+        self: _RequiredCastExpr[_Shape], dtype: _DTypeArg[_IntegerDType], *, strict: Literal[True] = True
     ) -> Expr[int, _Shape]: ...
     @overload
-    def cast(self: _RequiredValue[_Shape], dtype: _DType[_Integer], *, strict: bool) -> Expr[int | None, _Shape]: ...
-    @overload
     def cast(
-        self: _NullableValue[_Shape], dtype: _DType[_Integer], *, strict: bool = True
+        self: _RequiredCastExpr[_Shape], dtype: _DTypeArg[_IntegerDType], *, strict: bool
     ) -> Expr[int | None, _Shape]: ...
     @overload
     def cast(
-        self: _RequiredValue[_Shape], dtype: _DType[_Float], *, strict: Literal[True] = True
-    ) -> Expr[float, _Shape]: ...
-    @overload
-    def cast(self: _RequiredValue[_Shape], dtype: _DType[_Float], *, strict: bool) -> Expr[float | None, _Shape]: ...
+        self: _NullableCastExpr[_Shape], dtype: _DTypeArg[_IntegerDType], *, strict: bool = True
+    ) -> Expr[int | None, _Shape]: ...
     @overload
     def cast(
-        self: _NullableValue[_Shape], dtype: _DType[_Float], *, strict: bool = True
+        self: _RequiredCastExpr[_Shape], dtype: _DTypeArg[_FloatDType], *, strict: Literal[True] = True
+    ) -> Expr[float, _Shape]: ...
+    @overload
+    def cast(
+        self: _RequiredCastExpr[_Shape], dtype: _DTypeArg[_FloatDType], *, strict: bool
     ) -> Expr[float | None, _Shape]: ...
     @overload
     def cast(
-        self: _RequiredValue[_Shape], dtype: _DType[pl.String], *, strict: Literal[True] = True
-    ) -> Expr[str, _Shape]: ...
-    @overload
-    def cast(self: _RequiredValue[_Shape], dtype: _DType[pl.String], *, strict: bool) -> Expr[str | None, _Shape]: ...
+        self: _NullableCastExpr[_Shape], dtype: _DTypeArg[_FloatDType], *, strict: bool = True
+    ) -> Expr[float | None, _Shape]: ...
     @overload
     def cast(
-        self: _NullableValue[_Shape], dtype: _DType[pl.String], *, strict: bool = True
+        self: _RequiredCastExpr[_Shape], dtype: _DTypeArg[pl.String], *, strict: Literal[True] = True
+    ) -> Expr[str, _Shape]: ...
+    @overload
+    def cast(
+        self: _RequiredCastExpr[_Shape], dtype: _DTypeArg[pl.String], *, strict: bool
     ) -> Expr[str | None, _Shape]: ...
-    def cast(self: _CastExpr[_Shape], dtype: _DType[_CastType], *, strict: bool = True) -> _CastExpr[_Shape]:
+    @overload
+    def cast(
+        self: _NullableCastExpr[_Shape], dtype: _DTypeArg[pl.String], *, strict: bool = True
+    ) -> Expr[str | None, _Shape]: ...
+    def cast(self: _CastExpr[_Shape], dtype: _DTypeArg[_CastTarget], *, strict: bool = True) -> _CastExpr[_Shape]:
         """Convert scalar values using Polars, preserving row or aggregation shape.
 
         Args:
@@ -354,7 +360,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
             TypeError: For unsupported dtypes, list inputs or string-to-Boolean conversions.
         """
         target = dtype if isinstance(dtype, type) else type(dtype)
-        if not issubclass(target, _CastType):
+        if not issubclass(target, _CastTarget):
             raise TypeError(f"Expected a supported Polars scalar dtype, got {dtype!r}")
         if isinstance(self._plan.value_type, _ListType):
             raise TypeError("Cannot cast list expressions")
@@ -496,15 +502,15 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     ) -> Expr[Number, _Shape | Other]: ...
     @overload
     def __add__[Other = Never](
-        self: Expr[float, _Shape], other: float | _NumberExpr[Other]
+        self: Expr[float, _Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float, _Shape | Other]: ...
     @overload
     def __add__[Other = Never](
-        self: Expr[float | None, _Shape], other: float | _NumberExpr[Other]
+        self: Expr[float | None, _Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __add__[Other = Never](
-        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumberExpr[Other]
+        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __add__[Number: (int, float), Other = Never](
@@ -525,15 +531,15 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     ) -> Expr[Number, _Shape | Other]: ...
     @overload
     def __sub__[Other = Never](
-        self: Expr[float, _Shape], other: float | _NumberExpr[Other]
+        self: Expr[float, _Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float, _Shape | Other]: ...
     @overload
     def __sub__[Other = Never](
-        self: Expr[float | None, _Shape], other: float | _NumberExpr[Other]
+        self: Expr[float | None, _Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __sub__[Other = Never](
-        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumberExpr[Other]
+        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __sub__[Number: (int, float), Other = Never](
@@ -554,15 +560,15 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     ) -> Expr[Number, _Shape | Other]: ...
     @overload
     def __mul__[Other = Never](
-        self: Expr[float, _Shape], other: float | _NumberExpr[Other]
+        self: Expr[float, _Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float, _Shape | Other]: ...
     @overload
     def __mul__[Other = Never](
-        self: Expr[float | None, _Shape], other: float | _NumberExpr[Other]
+        self: Expr[float | None, _Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __mul__[Other = Never](
-        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumberExpr[Other]
+        self: Expr[float, _Shape] | Expr[float | None, _Shape], other: _NullableNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __mul__[Number: (int, float), Other = Never](
@@ -579,15 +585,15 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
 
     @overload
     def __truediv__[Other = Never](
-        self: _NumberExpr[_Shape], other: float | _NumberExpr[Other]
+        self: _RequiredNumericExpr[_Shape], other: float | _RequiredNumericExpr[Other]
     ) -> Expr[float, _Shape | Other]: ...
     @overload
     def __truediv__[Other = Never](
-        self: _NullableNumberExpr[_Shape], other: float | _NumericExpr[Other]
+        self: _NullableNumericExpr[_Shape], other: float | _NumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     @overload
     def __truediv__[Other = Never](
-        self: _NumberExpr[_Shape], other: _NullableNumberExpr[Other]
+        self: _RequiredNumericExpr[_Shape], other: _NullableNumericExpr[Other]
     ) -> Expr[float | None, _Shape | Other]: ...
     def __truediv__[Other = Never](
         self, other: float | _NumericExpr[Other]
@@ -634,9 +640,9 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         return Expr(self._arithmetic(self._plan.raw.__rmul__, other))
 
     @overload
-    def __rtruediv__(self: _NumberExpr[_Shape], other: float) -> Expr[float, _Shape]: ...
+    def __rtruediv__(self: _RequiredNumericExpr[_Shape], other: float) -> Expr[float, _Shape]: ...
     @overload
-    def __rtruediv__(self: _NullableNumberExpr[_Shape], other: float) -> Expr[float | None, _Shape]: ...
+    def __rtruediv__(self: _NullableNumericExpr[_Shape], other: float) -> Expr[float | None, _Shape]: ...
     def __rtruediv__(self, other: float) -> Expr[float, _Shape] | Expr[float | None, _Shape]:
         return Expr(self._arithmetic(self._plan.raw.__rtruediv__, other, division=True))
 
@@ -645,19 +651,19 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     @overload
     def bind[Owner](
         self, target: _ModelColumn[Owner, _Value]
-    ) -> NamedExpr[_Implicit[Owner, _Shape], _Value, _Shape]: ...
+    ) -> NamedExpr[_ImplicitName[Owner, _Shape], _Value, _Shape]: ...
     @overload
     def bind[Name: str](self, target: Column[Name, _Value]) -> NamedExpr[Name, _Value, _Shape]: ...
     @overload
     def bind[Owner](
         self, target: _ModelColumn[Owner, _Value | None]
-    ) -> NamedExpr[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
+    ) -> NamedExpr[_ImplicitName[Owner, _Shape], _Value | None, _Shape]: ...
     @overload
     def bind[Name: str](self, target: Column[Name, _Value | None]) -> NamedExpr[Name, _Value | None, _Shape]: ...
     @overload
     def bind[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape], target: _ModelColumn[Owner, list[Item | None]]
-    ) -> NamedExpr[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
+    ) -> NamedExpr[_ImplicitName[Owner, _Shape], list[Item | None], _Shape]: ...
     @overload
     def bind[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape], target: Column[Name, list[Item | None]]
@@ -666,7 +672,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def bind[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
         target: _ModelColumn[Owner, list[Item | None] | None],
-    ) -> NamedExpr[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
+    ) -> NamedExpr[_ImplicitName[Owner, _Shape], list[Item | None] | None, _Shape]: ...
     @overload
     def bind[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
@@ -770,7 +776,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         return NamedExpr(self, _FieldSpec(name, self._plan.value_type, self._plan.nullable))
 
 
-class _Implicit[Owner, Shape](str):
+class _ImplicitName[Owner, Shape](str):
     """Type-only marker for a model field target without a literal name."""
 
     __slots__ = ()
@@ -785,7 +791,7 @@ class Column[Name: str, Value](_ColumnRef[Value]):
 
     if TYPE_CHECKING:
 
-        def _project_type(self) -> tuple[Never, FieldType[Name, Value]]: ...
+        def _project_type(self) -> tuple[Never, _FieldType[Name, Value]]: ...
 
 
 class _ModelColumn[Owner, Value, Name: str = Never](_ColumnRef[Value]):
@@ -793,7 +799,7 @@ class _ModelColumn[Owner, Value, Name: str = Never](_ColumnRef[Value]):
 
     if TYPE_CHECKING:
 
-        def _project_type(self) -> tuple[Owner, FieldType[Name, Value]]: ...
+        def _project_type(self) -> tuple[Owner, _FieldType[Name, Value]]: ...
 
 
 @dataclass(frozen=True)
@@ -803,18 +809,18 @@ class Field[Value]:
     _spec: _FieldSpec
 
     def __get__[Owner](self, instance: Owner | None, owner: type[Owner]) -> _ModelColumn[Owner, Value]:
-        return _ModelColumn(read(self._spec))
+        return _ModelColumn(_column_plan(self._spec))
 
 
 @dataclass(frozen=True)
-class _Candidate[Name: str, Single: str, Many: str, Value, Shape]:
+class _OutputCandidate[Name: str, Single: str, Many: str, Value, Shape]:
     """Check membership against two groups when a name could denote both."""
 
     expr: Expr[Value, Shape]
     _spec: _FieldSpec
 
 
-class _OutputKey[Name: str, Allowed: str, Value, Shape](_Candidate[Name, Allowed, Allowed, Value, Shape]):
+class _OutputKey[Name: str, Allowed: str, Value, Shape](_OutputCandidate[Name, Allowed, Allowed, Value, Shape]):
     """Support a single group of names for ordinary lookups."""
 
     __slots__ = ()
@@ -830,14 +836,14 @@ class NamedExpr[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Sh
 
     if TYPE_CHECKING:
 
-        def _project_type(self) -> tuple[Never, FieldType[Name, Value]]: ...
+        def _project_type(self) -> tuple[Never, _FieldType[Name, Value]]: ...
 
         # A reduction already produces one cell per group, even for implode().
         # Only row expressions acquire a list, and nested lists are unsupported.
         @overload
-        def _group_type(self: NamedExpr[Name, Value, Scalar]) -> FieldType[Name, Value]: ...
+        def _group_type(self: NamedExpr[Name, Value, Scalar]) -> _FieldType[Name, Value]: ...
         @overload
-        def _group_type[Item: _ListItem](self: NamedExpr[Name, Item, Rows]) -> FieldType[Name, list[Item]]: ...
+        def _group_type[Item: _ListItem](self: NamedExpr[Name, Item, Rows]) -> _FieldType[Name, list[Item]]: ...
         def _group_type(self) -> object: ...
 
 
@@ -859,7 +865,7 @@ def _projection_parts(output: object) -> tuple[_FieldSpec, _ExprPlan]:
             raise TypeError("Expected a column or a named expression. Use .alias() to name a computation.")
 
 
-def read(field: _FieldSpec) -> _ExprPlan:
+def _column_plan(field: _FieldSpec) -> _ExprPlan:
     return _ExprPlan(pl.col(field.name), (field,), field.value_type, field.nullable)
 
 
@@ -869,7 +875,7 @@ type _ListItem = str | int | float | bool | None
 @overload
 def column[Name: LiteralString](name: Name, dtype: type[pl.String]) -> Column[Name, str]: ...
 @overload
-def column[Name: LiteralString](name: Name, dtype: type[_Integer]) -> Column[Name, int]: ...
+def column[Name: LiteralString](name: Name, dtype: type[_IntegerDType]) -> Column[Name, int]: ...
 @overload
 def column[Name: LiteralString](name: Name, dtype: type[pl.Float32 | pl.Float64]) -> Column[Name, float]: ...
 @overload
@@ -884,4 +890,4 @@ def column[Item: _ListItem](
     Returns:
         A column with the given name and data type.
     """
-    return Column(read(declare(name, dtype)))
+    return Column(_column_plan(_declare_field(name, dtype)))

@@ -364,6 +364,8 @@ def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "Sale.units.to(Stock.units)",
         "from colbound import Columns",
         "from colbound import GroupBy",
+        "from colbound.frame import FieldType",
+        "from colbound.frame import Input",
         'df.col("tax")',
         "Sale.units.fill_null(0.5)",
         "Sale.enabled.fill_null(1)",

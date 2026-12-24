@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 import polars as pl
 
 from ._fields import _FieldSpec, _ListType
-from ._lookup import FieldType, Series, _Columns, _ExprLookup, _FieldBatch, _Layout, _ListFieldBatch, _SeriesLookup
+from ._lookup import Series, _Columns, _ExprLookup, _FieldBatch, _FieldType, _Layout, _ListFieldBatch, _SeriesLookup
 from .expressions import (
     Column,
     Expr,
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from polars.dataframe.group_by import GroupBy as PolarsGroupBy
 
 
-__all__ = ["FieldType", "Frame", "Input", "Series", "from_polars"]
+__all__ = ["Frame", "Series", "from_polars"]
 
 
 class _Projectable(Protocol):
@@ -73,7 +73,7 @@ type _Outputs[
     | _Output[Owner, Boolean, bool]
     | _Output[Owner, NullableBoolean, bool | None]
 )
-type Input[
+type _Inputs[
     Text: str,
     Integer: str,
     Real: str,
@@ -180,11 +180,11 @@ def _resolve_outputs(
             raise ValueError(f"Duplicate output: {field.name}")
         names.add(field.name)
         fields.append(field)
-        exprs.append(columns.resolve(plan).alias(field.name))
+        exprs.append(columns.resolve_expr(plan).alias(field.name))
     return exprs, tuple(fields)
 
 
-def _validate(raw: pl.DataFrame, fields: tuple[_FieldSpec, ...]) -> None:
+def _validate_frame(raw: pl.DataFrame, fields: tuple[_FieldSpec, ...]) -> None:
     if raw.columns != [field.name for field in fields]:
         raise ValueError("Expected exactly the declared columns in order")
     for field, series in zip(fields, raw.iter_columns(), strict=True):
@@ -209,7 +209,7 @@ class _FrameBase[Owner, Layout]:
     _columns: _Columns[object]
 
     def __post_init__(self) -> None:
-        _validate(self.raw, self._columns.fields)
+        _validate_frame(self.raw, self._columns.fields)
 
 
 @dataclass(frozen=True)
@@ -398,7 +398,7 @@ class Frame[Owner, *Fields](_FrameBase[Owner, tuple[None, *Fields]]):
         self, predicate: _FilterPredicate | Callable[[_Columns[tuple[None, *Fields]]], _FilterPredicate]
     ) -> Self:
         expr = predicate if isinstance(predicate, Expr) else predicate(self._columns)
-        return type(self)(self.raw.filter(self._columns.resolve(_plan_of(expr))), self._columns)
+        return type(self)(self.raw.filter(self._columns.resolve_expr(_plan_of(expr))), self._columns)
 
     def pipe[R](self, func: Callable[[Self], R]) -> R:
         return func(self)
@@ -413,7 +413,7 @@ class Frame[Owner, *Fields](_FrameBase[Owner, tuple[None, *Fields]]):
     @overload
     def group_by[Name: str, Value](
         self, *by: *_NonEmpty[_Output[Owner, Name, Value]], maintain_order: bool = False
-    ) -> _GroupBy[FieldType[Name, Value]]: ...
+    ) -> _GroupBy[_FieldType[Name, Value]]: ...
     @overload
     def group_by[
         Text: str = Never,
@@ -858,27 +858,27 @@ class _GroupBy[*Keys](_GroupByBase):
     @overload
     def agg[Name: str, Value](
         self, output: NamedExpr[Name, Value, Scalar], /
-    ) -> Frame[None, *Keys, FieldType[Name, Value]]: ...
+    ) -> Frame[None, *Keys, _FieldType[Name, Value]]: ...
     @overload
     def agg[Name: str, Item: _ListItem](
         self, output: NamedExpr[Name, Item, Rows], /
-    ) -> Frame[None, *Keys, FieldType[Name, list[Item]]]: ...
+    ) -> Frame[None, *Keys, _FieldType[Name, list[Item]]]: ...
     @overload
     def agg[First: str, Left: _ListItem, Second: str, Right: _ListItem](
         self, first: NamedExpr[First, Left, Rows], second: NamedExpr[Second, Right, Rows], /
-    ) -> Frame[None, *Keys, FieldType[First, list[Left]], FieldType[Second, list[Right]]]: ...
+    ) -> Frame[None, *Keys, _FieldType[First, list[Left]], _FieldType[Second, list[Right]]]: ...
     @overload
     def agg[First: str, Left: _ListItem, Second: str, Right](
         self, first: NamedExpr[First, Left, Rows], second: NamedExpr[Second, Right, Scalar], /
-    ) -> Frame[None, *Keys, FieldType[First, list[Left]], FieldType[Second, Right]]: ...
+    ) -> Frame[None, *Keys, _FieldType[First, list[Left]], _FieldType[Second, Right]]: ...
     @overload
     def agg[First: str, Left, Second: str, Right: _ListItem](
         self, first: NamedExpr[First, Left, Scalar], second: NamedExpr[Second, Right, Rows], /
-    ) -> Frame[None, *Keys, FieldType[First, Left], FieldType[Second, list[Right]]]: ...
+    ) -> Frame[None, *Keys, _FieldType[First, Left], _FieldType[Second, list[Right]]]: ...
     @overload
     def agg[First: str, Left, Second: str, Right](
         self, first: NamedExpr[First, Left, Scalar], second: NamedExpr[Second, Right, Scalar], /
-    ) -> Frame[None, *Keys, FieldType[First, Left], FieldType[Second, Right]]: ...
+    ) -> Frame[None, *Keys, _FieldType[First, Left], _FieldType[Second, Right]]: ...
     @overload
     def agg[
         Text: str = Never,
@@ -999,7 +999,7 @@ def from_polars[FirstName: str, FirstValue, SecondName: str, SecondValue](
     first: Column[FirstName, FirstValue],
     second: Column[SecondName, SecondValue],
     /,
-) -> Frame[None, FieldType[FirstName, FirstValue], FieldType[SecondName, SecondValue]]: ...
+) -> Frame[None, _FieldType[FirstName, FirstValue], _FieldType[SecondName, SecondValue]]: ...
 @overload
 def from_polars[FirstName: str, FirstValue, SecondName: str, SecondValue, ThirdName: str, ThirdValue](
     raw: pl.DataFrame,
@@ -1008,12 +1008,12 @@ def from_polars[FirstName: str, FirstValue, SecondName: str, SecondValue, ThirdN
     third: Column[ThirdName, ThirdValue],
     /,
 ) -> Frame[
-    None, FieldType[FirstName, FirstValue], FieldType[SecondName, SecondValue], FieldType[ThirdName, ThirdValue]
+    None, _FieldType[FirstName, FirstValue], _FieldType[SecondName, SecondValue], _FieldType[ThirdName, ThirdValue]
 ]: ...
 @overload
 def from_polars[Name: str, Value](
     raw: pl.DataFrame, *columns: Column[Name, Value]
-) -> Frame[None, FieldType[Name, Value]]: ...
+) -> Frame[None, _FieldType[Name, Value]]: ...
 @overload
 def from_polars[
     Text: str = Never,
@@ -1026,7 +1026,7 @@ def from_polars[
     NullableBoolean: str = Never,
 ](
     raw: pl.DataFrame,
-    *columns: Input[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
+    *columns: _Inputs[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
 ) -> Frame[
     None, _FieldBatch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
 ]: ...
@@ -1058,7 +1058,7 @@ def from_polars[
     OptionalNullableBooleanList: str = Never,
 ](
     raw: pl.DataFrame,
-    *columns: Input[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+    *columns: _Inputs[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
     | _ListInputs[
         TextList,
         IntegerList,

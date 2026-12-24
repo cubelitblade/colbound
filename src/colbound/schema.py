@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, ClassVar, get_args, get_origin
 
 import polars as pl
 
-from ._fields import _FieldSpec, declare, is_dtype
+from ._fields import _declare_field, _FieldSpec, _is_polars_dtype
 from ._lookup import _Columns
 from .expressions import Column, Field
 from .frame import Frame
@@ -30,11 +30,11 @@ class _FrameConstructor[Owner]:
         return Frame[Owner](raw, _Columns(self.fields))
 
 
-def _model_fields(model: type) -> tuple[_FieldSpec, ...]:
+def _parse_model_fields(model: type) -> tuple[_FieldSpec, ...]:
     annotations = get_annotations(model, eval_str=True)
     members = vars(model)
     for name, value in members.items():
-        if is_dtype(value) or isinstance(value, (Column, Field)) or get_origin(value) is Field:
+        if _is_polars_dtype(value) or isinstance(value, (Column, Field)) or get_origin(value) is Field:
             raise TypeError(f"Use a Field annotation for {name} instead of assigning a column or dtype")
     if not annotations:
         raise ValueError("Expected at least one column")
@@ -46,9 +46,9 @@ def _model_fields(model: type) -> tuple[_FieldSpec, ...]:
         if get_origin(annotation) is not Field:
             raise TypeError(f"Declare {name} with a Field annotation or a shorthand such as cb.Int64")
         (value_type,) = get_args(annotation)
-        if is_dtype(value_type):
+        if _is_polars_dtype(value_type):
             raise TypeError(f"{name} requires a Python value type inside Field, got {value_type!r}")
-        fields.append(declare(name, value_type))
+        fields.append(_declare_field(name, value_type))
     return tuple(fields)
 
 
@@ -69,7 +69,7 @@ class Schema:
         super().__init_subclass__()
         if cls.__bases__ != (Schema,):
             raise TypeError("Declare schemas directly on Schema")
-        fields = _model_fields(cls)
+        fields = _parse_model_fields(cls)
         cls.DataFrame = _FrameConstructorDescriptor(fields)
         for field in fields:
             setattr(cls, field.name, Field(field))

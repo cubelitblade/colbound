@@ -4,7 +4,17 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, overload
 
 from ._fields import _FieldSpec, _ListType
-from .expressions import Column, Expr, Rows, _Candidate, _ExprPlan, _ModelColumn, _OutputKey, _projection_parts, read
+from .expressions import (
+    Column,
+    Expr,
+    Rows,
+    _column_plan,
+    _ExprPlan,
+    _ModelColumn,
+    _OutputCandidate,
+    _OutputKey,
+    _projection_parts,
+)
 
 if TYPE_CHECKING:
     import polars as pl
@@ -59,7 +69,7 @@ type _ColumnExpr = (
 )
 
 
-class FieldType[Name: str, Value](tuple[Expr[Value], Name]):
+class _FieldType[Name: str, Value](tuple[Expr[Value], Name]):
     """Static types of an expression and its literal output name."""
 
     __slots__ = ()
@@ -112,7 +122,7 @@ class _FieldBatch[
     __slots__ = ()
 
 
-# Match against the tuple base of FieldType. Expr is invariant in its value
+# Match against the tuple base of _FieldType. Expr is invariant in its value
 # type, so Python's bool -> int -> float subtyping cannot mix the names.
 type _Layout[
     Text: str,
@@ -288,35 +298,35 @@ class _ExprLookup[
     # Check for both possible stored types before choosing either one.
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, Text, TextList, str, Rows]
+        self, name: _OutputCandidate[Name, Text, TextList, str, Rows]
     ) -> Column[Name, str] | Column[Name, list[str]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, Integer, IntegerList, int, Rows]
+        self, name: _OutputCandidate[Name, Integer, IntegerList, int, Rows]
     ) -> Column[Name, int] | Column[Name, list[int]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, Real, RealList, float, Rows]
+        self, name: _OutputCandidate[Name, Real, RealList, float, Rows]
     ) -> Column[Name, float] | Column[Name, list[float]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, NullableReal, NullableRealList, float | None, Rows]
+        self, name: _OutputCandidate[Name, NullableReal, NullableRealList, float | None, Rows]
     ) -> Column[Name, float | None] | Column[Name, list[float | None]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, NullableText, NullableTextList, str | None, Rows]
+        self, name: _OutputCandidate[Name, NullableText, NullableTextList, str | None, Rows]
     ) -> Column[Name, str | None] | Column[Name, list[str | None]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, NullableInteger, NullableIntegerList, int | None, Rows]
+        self, name: _OutputCandidate[Name, NullableInteger, NullableIntegerList, int | None, Rows]
     ) -> Column[Name, int | None] | Column[Name, list[int | None]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, Boolean, BooleanList, bool, Rows]
+        self, name: _OutputCandidate[Name, Boolean, BooleanList, bool, Rows]
     ) -> Column[Name, bool] | Column[Name, list[bool]]: ...
     @overload
     def __call__[Name: str](
-        self, name: _Candidate[Name, NullableBoolean, NullableBooleanList, bool | None, Rows]
+        self, name: _OutputCandidate[Name, NullableBoolean, NullableBooleanList, bool | None, Rows]
     ) -> Column[Name, bool | None] | Column[Name, list[bool | None]]: ...
     @overload
     def __call__[Name: str, Shape](self, name: _OutputKey[Name, Text, str, Shape]) -> Column[Name, str]: ...
@@ -405,12 +415,12 @@ class _ExprLookup[
         name: str
         | _OutputKey[str, str, Value, Shape]
         | _ListKey[str, str, Value, Shape]
-        | _Candidate[str, str, str, Value, Shape],
+        | _OutputCandidate[str, str, str, Value, Shape],
     ) -> _ColumnExpr | Column[str, Value] | Column[str, list[Value]]:
         match name:
-            case _Candidate(_spec=field):
-                return Column(read(self.columns.resolve_field(field, stored_output=True)))
-        return Expr(read(self.columns.field(name)))
+            case _OutputCandidate(_spec=field):
+                return Column(_column_plan(self.columns.resolve_field(field, stored_output=True)))
+        return Expr(_column_plan(self.columns.field_by_name(name)))
 
 
 @dataclass(frozen=True)
@@ -526,9 +536,9 @@ class _SeriesLookup[
     ):
         if isinstance(name, _ModelColumn):
             field, plan = _projection_parts(name)
-            self.columns.resolve(plan)
+            self.columns.resolve_expr(plan)
             name = field.name
-        field = self.columns.field(name)
+        field = self.columns.field_by_name(name)
         value_type = field.value_type
         elements: tuple[type, ...] = ()
         if isinstance(value_type, _ListType):
@@ -543,19 +553,19 @@ class _SeriesLookup[
 class _Columns[Layout]:
     fields: tuple[_FieldSpec, ...]
 
-    def field(self, name: str) -> _FieldSpec:
+    def field_by_name(self, name: str) -> _FieldSpec:
         for field in self.fields:
             if field.name == name:
                 return field
         raise KeyError(name)
 
     def resolve_field(self, field: _FieldSpec, *, stored_output: bool = False) -> _FieldSpec:
-        stored = self.field(field.name)
+        stored = self.field_by_name(field.name)
         if stored is not field and not (stored_output and stored.collected_from is field):
             raise ValueError(f"Unrelated column: {field.name}")
         return stored
 
-    def resolve(self, plan: _ExprPlan) -> pl.Expr:
+    def resolve_expr(self, plan: _ExprPlan) -> pl.Expr:
         for field in plan.inputs:
             self.resolve_field(field)
         return plan.raw

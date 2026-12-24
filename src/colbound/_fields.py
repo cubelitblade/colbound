@@ -7,11 +7,11 @@ from typing import Annotated, get_args, get_origin
 import polars as pl
 
 
-def is_dtype(value: object) -> bool:
+def _is_polars_dtype(value: object) -> bool:
     return isinstance(value, pl.DataType) or (isinstance(value, type) and issubclass(value, pl.DataType))
 
 
-def _scalar(value: object) -> pl.DataType:
+def _scalar_dtype(value: object) -> pl.DataType:
     if isinstance(value, type) and issubclass(value, pl.DataType):
         value = value()
     if not isinstance(value, (pl.String, pl.Boolean)) and not (
@@ -21,11 +21,11 @@ def _scalar(value: object) -> pl.DataType:
     return value
 
 
-def _python(dtype: pl.DataType | type) -> type:
+def _python_type(dtype: pl.DataType | type) -> type:
     return dtype.to_python() if isinstance(dtype, pl.DataType) else dtype
 
 
-def _accepts(dtype: pl.DataType | type, actual: object) -> bool:
+def _accepts_dtype(dtype: pl.DataType | type, actual: object) -> bool:
     if isinstance(actual, type) and issubclass(actual, pl.DataType):
         actual = actual()
     if not isinstance(actual, pl.DataType):
@@ -48,7 +48,7 @@ class _ListType:
 
     @property
     def item_type(self) -> type:
-        return _python(self.item_dtype)
+        return _python_type(self.item_dtype)
 
 
 @dataclass(frozen=True, eq=False)
@@ -64,7 +64,7 @@ class _FieldSpec:
     def value_type(self) -> type | _ListType:
         if isinstance(self.dtype, _ListType):
             return _ListType(self.dtype.item_type, self.dtype.item_nullable)
-        return _python(self.dtype)
+        return _python_type(self.dtype)
 
     @property
     def physical_dtype(self) -> pl.DataType | type:
@@ -72,17 +72,17 @@ class _FieldSpec:
 
     def accepts(self, actual: pl.DataType) -> bool:
         if isinstance(self.dtype, _ListType):
-            return isinstance(actual, pl.List) and _accepts(self.dtype.item_dtype, actual.inner)
-        return _accepts(self.dtype, actual)
+            return isinstance(actual, pl.List) and _accepts_dtype(self.dtype.item_dtype, actual.inner)
+        return _accepts_dtype(self.dtype, actual)
 
 
-def _unwrap(name: str, annotation: object) -> tuple[object, bool, object | None]:
+def _unwrap_annotation(name: str, annotation: object) -> tuple[object, bool, object | None]:
     metadata: list[object] = []
     nullable = False
     while get_origin(annotation) in (Annotated, UnionType):
         if get_origin(annotation) is Annotated:
             annotation, *extras = get_args(annotation)
-            metadata.extend(option for option in extras if is_dtype(option))
+            metadata.extend(option for option in extras if _is_polars_dtype(option))
         else:
             values = [arg for arg in get_args(annotation) if arg is not type(None)]
             if len(values) != 1:
@@ -94,33 +94,33 @@ def _unwrap(name: str, annotation: object) -> tuple[object, bool, object | None]
     return annotation, nullable, metadata[0] if metadata else None
 
 
-def _resolve(name: str, annotation: object, dtype: object | None) -> pl.DataType | type:
+def _resolve_scalar_dtype(name: str, annotation: object, dtype: object | None) -> pl.DataType | type:
     if not isinstance(annotation, type) or annotation not in (str, int, float, bool):
         raise TypeError(f"Unsupported annotation for {name}: {annotation!r}")
     if dtype is None:
         return annotation
-    exact = _scalar(dtype)
+    exact = _scalar_dtype(dtype)
     if exact.to_python() is not annotation:
         raise TypeError(f"Incompatible Polars dtype for {name}")
     return exact
 
 
-def declare(name: str, annotation: object) -> _FieldSpec:
+def _declare_field(name: str, annotation: object) -> _FieldSpec:
     if not isinstance(name, str) or not name:
         raise ValueError("Expected a non-empty column name")
     if isinstance(annotation, pl.List):
-        return _FieldSpec(name, _ListType(_scalar(annotation.inner)))
-    if is_dtype(annotation):
-        return _FieldSpec(name, _scalar(annotation))
-    annotation, nullable, dtype = _unwrap(name, annotation)
+        return _FieldSpec(name, _ListType(_scalar_dtype(annotation.inner)))
+    if _is_polars_dtype(annotation):
+        return _FieldSpec(name, _scalar_dtype(annotation))
+    annotation, nullable, dtype = _unwrap_annotation(name, annotation)
     if get_origin(annotation) is not list:
-        return _FieldSpec(name, _resolve(name, annotation, dtype), nullable)
+        return _FieldSpec(name, _resolve_scalar_dtype(name, annotation, dtype), nullable)
     args = get_args(annotation)
     if len(args) != 1:
         raise TypeError(f"{name} requires one list element type")
-    item, optional, inner = _unwrap(name, args[0])
+    item, optional, inner = _unwrap_annotation(name, args[0])
     if dtype is not None:
         if not isinstance(dtype, pl.List) or inner is not None:
             raise TypeError(f"Incompatible Polars dtype for {name}")
         inner = dtype.inner
-    return _FieldSpec(name, _ListType(_resolve(name, item, inner), optional), nullable)
+    return _FieldSpec(name, _ListType(_resolve_scalar_dtype(name, item, inner), optional), nullable)
