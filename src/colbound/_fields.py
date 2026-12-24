@@ -52,13 +52,13 @@ class ListType:
 
 
 @dataclass(frozen=True, eq=False)
-class Field:
+class _FieldSpec:
     """Identify a column by declaration, even when names and dtypes coincide."""
 
     name: str
     dtype: pl.DataType | type | ListType
     nullable: bool = False
-    collected_from: Field | None = None
+    collected_from: _FieldSpec | None = None
 
     @property
     def value_type(self) -> type | ListType:
@@ -105,16 +105,16 @@ def _resolve(name: str, annotation: object, dtype: object | None) -> pl.DataType
     return exact
 
 
-def declare(name: str, annotation: object) -> Field:
+def declare(name: str, annotation: object) -> _FieldSpec:
     if not isinstance(name, str) or not name:
         raise ValueError("Expected a non-empty column name")
     if isinstance(annotation, pl.List):
-        return Field(name, ListType(_scalar(annotation.inner)))
+        return _FieldSpec(name, ListType(_scalar(annotation.inner)))
     if is_dtype(annotation):
-        return Field(name, _scalar(annotation))
+        return _FieldSpec(name, _scalar(annotation))
     annotation, nullable, dtype = _unwrap(name, annotation)
     if get_origin(annotation) is not list:
-        return Field(name, _resolve(name, annotation, dtype), nullable)
+        return _FieldSpec(name, _resolve(name, annotation, dtype), nullable)
     args = get_args(annotation)
     if len(args) != 1:
         raise TypeError(f"{name} requires one list element type")
@@ -123,4 +123,4 @@ def declare(name: str, annotation: object) -> Field:
         if not isinstance(dtype, pl.List) or inner is not None:
             raise TypeError(f"Incompatible Polars dtype for {name}")
         inner = dtype.inner
-    return Field(name, ListType(_resolve(name, item, inner), optional), nullable)
+    return _FieldSpec(name, ListType(_resolve(name, item, inner), optional), nullable)

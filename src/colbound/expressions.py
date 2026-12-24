@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Generic, Literal, LiteralString, Never, TypeVa
 
 import polars as pl
 
-from ._fields import Field, ListType, declare
+from ._fields import ListType, _FieldSpec, declare
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,11 +51,11 @@ type _ArithmeticExpr[Number: (int, float), Shape] = (
 @dataclass(frozen=True)
 class Plan:
     raw: pl.Expr
-    inputs: tuple[Field, ...]
+    inputs: tuple[_FieldSpec, ...]
     value_type: type | ListType
     nullable: bool = False
 
-    def bind(self, field: Field) -> Plan:
+    def bind(self, field: _FieldSpec) -> Plan:
         source, target = self.value_type, field.value_type
         if isinstance(source, ListType) and isinstance(target, ListType):
             compatible = source.value_type is target.value_type and (not source.nullable or target.nullable)
@@ -638,18 +638,18 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     # A descriptor's missing literal name would match even an empty
     # group of names. Keep its model and shape until the frame is known.
     @overload
-    def to[Owner](self, target: BoundColumn[Owner, _Value]) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
+    def to[Owner](self, target: _ModelColumn[Owner, _Value]) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
     @overload
     def to[Name: str](self, target: Column[Name, _Value]) -> Named[Name, _Value, _Shape]: ...
     @overload
     def to[Owner](
-        self, target: BoundColumn[Owner, _Value | None]
+        self, target: _ModelColumn[Owner, _Value | None]
     ) -> Named[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
     @overload
     def to[Name: str](self, target: Column[Name, _Value | None]) -> Named[Name, _Value | None, _Shape]: ...
     @overload
     def to[Owner, Item: _ListItem](
-        self: Expr[list[Item], _Shape], target: BoundColumn[Owner, list[Item | None]]
+        self: Expr[list[Item], _Shape], target: _ModelColumn[Owner, list[Item | None]]
     ) -> Named[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
     @overload
     def to[Name: str, Item: _ListItem](
@@ -658,7 +658,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     @overload
     def to[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
-        target: BoundColumn[Owner, list[Item | None] | None],
+        target: _ModelColumn[Owner, list[Item | None] | None],
     ) -> Named[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
     @overload
     def to[Name: str, Item: _ListItem](
@@ -760,7 +760,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Returns:
             A named computation. Pass it to the result frame's `col()` to read the stored value.
         """
-        return Named(self, Field(name, self.plan.value_type, self.plan.nullable))
+        return Named(self, _FieldSpec(name, self.plan.value_type, self.plan.nullable))
 
 
 class _Implicit[Owner, Shape](str):
@@ -770,7 +770,7 @@ class _Implicit[Owner, Shape](str):
 
 
 class _Reference[Value](Expr[Value]):
-    def project(self) -> tuple[Field, Plan]:
+    def project(self) -> tuple[_FieldSpec, Plan]:
         return self.plan.inputs[0], self.plan
 
 
@@ -782,7 +782,7 @@ class Column[Name: str, Value](_Reference[Value]):
         def _project_type(self) -> tuple[Never, FieldType[Name, Value]]: ...
 
 
-class BoundColumn[Owner, Value, Name: str = Never](_Reference[Value]):
+class _ModelColumn[Owner, Value, Name: str = Never](_Reference[Value]):
     """Read a model field whose name is determined at runtime."""
 
     if TYPE_CHECKING:
@@ -791,13 +791,13 @@ class BoundColumn[Owner, Value, Name: str = Never](_Reference[Value]):
 
 
 @dataclass(frozen=True)
-class Descriptor[Value]:
-    """Bind one field identity per declaration, shared by all attribute reads."""
+class Field[Value]:
+    """Declare a model field and preserve its identity across attribute reads."""
 
-    field: Field
+    field: _FieldSpec
 
-    def __get__[Owner](self, instance: Owner | None, owner: type[Owner]) -> BoundColumn[Owner, Value]:
-        return BoundColumn(read(self.field))
+    def __get__[Owner](self, instance: Owner | None, owner: type[Owner]) -> _ModelColumn[Owner, Value]:
+        return _ModelColumn(read(self.field))
 
 
 @dataclass(frozen=True)
@@ -805,7 +805,7 @@ class _Candidate[Name: str, Single: str, Many: str, Value, Shape]:
     """Check membership against two groups when a name could denote both."""
 
     expr: Expr[Value, Shape]
-    field: Field
+    field: _FieldSpec
 
 
 class _OutputKey[Name: str, Allowed: str, Value, Shape](_Candidate[Name, Allowed, Allowed, Value, Shape]):
@@ -834,11 +834,11 @@ class Named[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]
     def plan(self) -> Plan:
         return self.expr.plan
 
-    def project(self) -> tuple[Field, Plan]:
+    def project(self) -> tuple[_FieldSpec, Plan]:
         return self.field, self.plan
 
 
-def read(field: Field) -> Plan:
+def read(field: _FieldSpec) -> Plan:
     return Plan(pl.col(field.name), (field,), field.value_type, field.nullable)
 
 

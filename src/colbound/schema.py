@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING, get_args, get_origin
 
 import polars as pl
 
-from ._fields import Field, declare, is_dtype
+from ._fields import _FieldSpec, declare, is_dtype
 from ._lookup import _Columns
-from .expressions import Column, Descriptor
+from .expressions import Column, Field
 from .frame import Frame
 
 if TYPE_CHECKING:
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class _Constructor[Owner]:
-    fields: tuple[Field, ...]
+    fields: tuple[_FieldSpec, ...]
 
     def __call__(self, data: pl.DataFrame | Mapping[str, Sequence[object]]) -> Frame[Owner]:
         if isinstance(data, pl.DataFrame):
@@ -30,11 +30,11 @@ class _Constructor[Owner]:
         return Frame[Owner](raw, _Columns(self.fields))
 
 
-def _model_fields(model: type) -> tuple[Field, ...]:
+def _model_fields(model: type) -> tuple[_FieldSpec, ...]:
     annotations = get_annotations(model, eval_str=True)
     members = vars(model)
     for name, value in members.items():
-        if is_dtype(value) or isinstance(value, (Column, Descriptor)) or get_origin(value) is Descriptor:
+        if is_dtype(value) or isinstance(value, (Column, Field)) or get_origin(value) is Field:
             raise TypeError(f"Use a Field annotation for {name} instead of assigning a column or dtype")
     if not annotations:
         raise ValueError("Expected at least one column")
@@ -43,7 +43,7 @@ def _model_fields(model: type) -> tuple[Field, ...]:
     for name, annotation in annotations.items():
         if name.startswith("_") or name == "DataFrame" or name in members:
             raise ValueError(f"Reserved column name or default value: {name}")
-        if get_origin(annotation) is not Descriptor:
+        if get_origin(annotation) is not Field:
             raise TypeError(f"Declare {name} with a Field annotation or a shorthand such as cb.Int64")
         (value_type,) = get_args(annotation)
         if is_dtype(value_type):
@@ -61,7 +61,7 @@ class Schema:
     """Declare columns with Field[T] or exact dtype shorthands such as Int64."""
 
     DataFrame = _DataFrame()
-    __colbound_fields__: tuple[Field, ...]
+    __colbound_fields__: tuple[_FieldSpec, ...]
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -69,4 +69,4 @@ class Schema:
             raise TypeError("Declare schemas directly on Schema")
         cls.__colbound_fields__ = _model_fields(cls)
         for field in cls.__colbound_fields__:
-            setattr(cls, field.name, Descriptor(field))
+            setattr(cls, field.name, Field(field))

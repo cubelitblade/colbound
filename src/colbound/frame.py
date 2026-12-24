@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 
 import polars as pl
 
-from ._fields import Field, ListType
+from ._fields import ListType, _FieldSpec
 from ._lookup import Batch, FieldType, ListBatch, Series, _Columns, _Expressions, _Layout, _SeriesLookup
-from .expressions import BoundColumn, Column, Expr, Named, Plan, Rows, Scalar, _ListItem, _Predicate
+from .expressions import Column, Expr, Named, Plan, Rows, Scalar, _ListItem, _ModelColumn, _Predicate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -19,7 +19,7 @@ __all__ = ["FieldType", "Frame", "Input", "Series", "from_polars"]
 
 
 class _Projectable(Protocol):
-    def project(self) -> tuple[Field, Plan]: ...
+    def project(self) -> tuple[_FieldSpec, Plan]: ...
 
 
 # Static counterparts of project(). Bound columns require the current owner.
@@ -40,7 +40,7 @@ type _SevenOrMore[T] = tuple[T, T, T, T, T, T, T, *tuple[T, ...]]
 type _NamedOutput[Name: str, Value] = Named[Name, Value, Rows] | Named[Name, Value, Scalar]
 type _FilterPredicate = _Predicate[Rows] | _Predicate[Scalar]
 type _Output[Owner, Name: str, Value] = (
-    Column[Name, Value] | _NamedOutput[Name, Value] | BoundColumn[Owner, Value, Name]
+    Column[Name, Value] | _NamedOutput[Name, Value] | _ModelColumn[Owner, Value, Name]
 )
 type _Outputs[
     Owner,
@@ -158,8 +158,8 @@ type _ListInputs[
 
 
 def _resolve_outputs(
-    columns: _Columns[object], outputs: Sequence[_Projectable], existing: tuple[Field, ...] = ()
-) -> tuple[list[pl.Expr], tuple[Field, ...]]:
+    columns: _Columns[object], outputs: Sequence[_Projectable], existing: tuple[_FieldSpec, ...] = ()
+) -> tuple[list[pl.Expr], tuple[_FieldSpec, ...]]:
     fields = list(existing)
     names = {field.name for field in fields}
     exprs: list[pl.Expr] = []
@@ -175,7 +175,7 @@ def _resolve_outputs(
     return exprs, tuple(fields)
 
 
-def _validate(raw: pl.DataFrame, fields: tuple[Field, ...]) -> None:
+def _validate(raw: pl.DataFrame, fields: tuple[_FieldSpec, ...]) -> None:
     if raw.columns != [field.name for field in fields]:
         raise ValueError("Expected exactly the declared columns in order")
     for field, series in zip(fields, raw.iter_columns(), strict=True):
@@ -394,7 +394,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     def pipe[R](self, func: Callable[[Self], R]) -> R:
         return func(self)
 
-    def _project(self, outputs: Sequence[_Projectable], *, keep: bool) -> tuple[pl.DataFrame, tuple[Field, ...]]:
+    def _project(self, outputs: Sequence[_Projectable], *, keep: bool) -> tuple[pl.DataFrame, tuple[_FieldSpec, ...]]:
         if not outputs:
             raise ValueError("Expected at least one output")
         exprs, fields = _resolve_outputs(self.columns, outputs, self.columns.fields if keep else ())
@@ -820,7 +820,7 @@ type _ListAggregates[
 )
 
 
-def _grouped_field(field: Field, dtype: pl.DataType) -> Field:
+def _grouped_field(field: _FieldSpec, dtype: pl.DataType) -> _FieldSpec:
     # Polars determines whether a computation collected its inputs. Preserve
     # declaration identity separately so the original row plan cannot read a list.
     if isinstance(field.dtype, ListType):
@@ -828,7 +828,7 @@ def _grouped_field(field: Field, dtype: pl.DataType) -> Field:
             raise TypeError(f"{field.name} produced a nested list")
         return field
     if isinstance(dtype, pl.List):
-        return Field(field.name, ListType(field.dtype, field.nullable), collected_from=field)
+        return _FieldSpec(field.name, ListType(field.dtype, field.nullable), collected_from=field)
     return field
 
 
@@ -836,7 +836,7 @@ def _grouped_field(field: Field, dtype: pl.DataType) -> Field:
 class _Grouping:
     _groups: PolarsGroupBy
     _columns: _Columns[object]
-    _keys: tuple[Field, ...]
+    _keys: tuple[_FieldSpec, ...]
 
 
 class _GroupBy[*Keys](_Grouping):

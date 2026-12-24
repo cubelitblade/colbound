@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, overload
 
-from ._fields import Field, ListType
-from .expressions import BoundColumn, Column, Expr, Plan, Rows, _Candidate, _OutputKey, read
+from ._fields import ListType, _FieldSpec
+from .expressions import Column, Expr, Plan, Rows, _Candidate, _ModelColumn, _OutputKey, read
 
 if TYPE_CHECKING:
     import polars as pl
@@ -444,7 +444,7 @@ class _SeriesLookup[
     columns: _Columns[object]
 
     @overload
-    def __call__[Value](self, name: BoundColumn[Owner, Value, str]) -> Series[Value]: ...
+    def __call__[Value](self, name: _ModelColumn[Owner, Value, str]) -> Series[Value]: ...
     @overload
     def __call__(self, name: Text) -> Series[str]: ...
     @overload
@@ -494,7 +494,7 @@ class _SeriesLookup[
     @overload
     def __call__(self, name: OptionalNullableBooleanList) -> Series[list[bool | None] | None]: ...
     def __call__[Value](
-        self, name: str | BoundColumn[Owner, Value, str]
+        self, name: str | _ModelColumn[Owner, Value, str]
     ) -> (
         Series[str]
         | Series[int]
@@ -523,7 +523,7 @@ class _SeriesLookup[
         | Series[object]
         | Series[Value]
     ):
-        if isinstance(name, BoundColumn):
+        if isinstance(name, _ModelColumn):
             self.columns.resolve(name.plan)
             name = name.project()[0].name
         field = self.columns.field(name)
@@ -539,15 +539,15 @@ class _SeriesLookup[
 
 @dataclass(frozen=True)
 class _Columns[Layout]:
-    fields: tuple[Field, ...]
+    fields: tuple[_FieldSpec, ...]
 
-    def field(self, name: str) -> Field:
+    def field(self, name: str) -> _FieldSpec:
         for field in self.fields:
             if field.name == name:
                 return field
         raise KeyError(name)
 
-    def resolve_field(self, field: Field, *, stored_output: bool = False) -> Field:
+    def resolve_field(self, field: _FieldSpec, *, stored_output: bool = False) -> _FieldSpec:
         stored = self.field(field.name)
         if stored is not field and not (stored_output and stored.collected_from is field):
             raise ValueError(f"Unrelated column: {field.name}")

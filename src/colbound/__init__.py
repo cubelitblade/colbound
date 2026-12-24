@@ -4,8 +4,7 @@ from typing import Annotated
 
 import polars as pl
 
-from .expressions import Column, Expr, Named, Rows, Scalar, column
-from .expressions import Descriptor as Field
+from .expressions import Column, Expr, Field, Named, Rows, Scalar, column
 from .frame import Frame, Series, from_polars
 from .schema import Schema
 

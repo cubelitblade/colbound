@@ -1,6 +1,6 @@
 from importlib.resources import files
 from importlib.util import find_spec
-from typing import Literal, assert_type
+from typing import Literal, assert_type, get_origin
 
 import polars as pl
 
@@ -26,6 +26,9 @@ def test_installed_field_annotations() -> None:
         quantity: cb.Int64
         price: cb.Field[float]
 
+    assert cb.Field.__name__ == "Field"
+    assert get_origin(cb.Int64) is cb.Field
+    assert isinstance(vars(Purchase)["price"], cb.Field)
     df = Purchase.DataFrame({"quantity": [2], "price": [1.5]})
     assert_type(df[Purchase.quantity], cb.Series[int])
     priced = df.with_columns((Purchase.quantity * Purchase.price).alias("total"))
