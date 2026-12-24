@@ -340,6 +340,19 @@ except TypeError as exc:
     assert "Nested lists" in str(exc)
 else:
     raise AssertionError("Nested implode accepted")
+for invalid_column in ("price", Sale.units + 1, Sale.price.alias("price"), [Sale.price], subtotal.col("subtotal")):
+    try:
+        df.drop_nulls(invalid_column)
+    except TypeError as exc:
+        assert "column" in str(exc)
+    else:
+        raise AssertionError("Invalid drop_nulls argument accepted")
+try:
+    df.drop_nulls(Store.shop)
+except ValueError as exc:
+    assert "Unrelated column" in str(exc)
+else:
+    raise AssertionError("Unrelated column accepted by drop_nulls")
 try:
     df.select(Store.shop)
 except ValueError:
@@ -362,6 +375,13 @@ def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "cb.generate(Sale)",
         "from colbound import Named",
         "Sale.units.to(Stock.units)",
+        "df.drop_nulls(Store.shop)",
+        "df.drop_nulls(Sale.units, Stock.units)",
+        'df.drop_nulls("price")',
+        "df.drop_nulls([Sale.price])",
+        "df.drop_nulls(Sale.units + 1)",
+        'df.drop_nulls(Sale.price.alias("price"))',
+        'subtotal.drop_nulls(subtotal.col("subtotal"))',
         "from colbound import Columns",
         "from colbound import GroupBy",
         "from colbound.frame import FieldType",

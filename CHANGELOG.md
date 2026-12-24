@@ -11,6 +11,8 @@ Public releases use their release dates.
 - `Expr.cast()` converts scalar values to a Polars data type. By default, invalid values raise an error when
   the query runs. Use `strict=False` to turn them into nulls.
 - `Expr.fill_null()` replaces nulls with a scalar of the same Python type and leaves `NaN` values unchanged.
+- `Frame.drop_nulls()` removes rows with nulls in any column or a specified subset. It preserves the
+  declared types of all columns, including their nullability.
 
 ### Changed
 

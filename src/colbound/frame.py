@@ -13,6 +13,8 @@ from .expressions import (
     NamedExpr,
     Rows,
     Scalar,
+    _ColumnRef,
+    _ExprPlan,
     _ListItem,
     _ModelColumn,
     _plan_of,
@@ -37,6 +39,12 @@ class _Projectable(Protocol):
 # Other outputs contribute Never in that position and can be used with any owner.
 class _Projection[Owner, Stored](_Projectable, Protocol):
     def _project_type(self) -> tuple[Owner, Stored]: ...
+
+
+# A column carries its own plan. A named computation only supplies a projection.
+class _StoredColumn[Owner](_Projection[Owner, object], Protocol):
+    @property
+    def _plan(self) -> _ExprPlan: ...
 
 
 class _Grouped[Stored](_Projectable, Protocol):
@@ -399,6 +407,27 @@ class Frame[Owner, *Fields](_FrameBase[Owner, tuple[None, *Fields]]):
     ) -> Self:
         expr = predicate if isinstance(predicate, Expr) else predicate(self._columns)
         return type(self)(self.raw.filter(self._columns.resolve_expr(_plan_of(expr))), self._columns)
+
+    def drop_nulls(self, *columns: _StoredColumn[Owner]) -> Self:
+        """Drop rows with a null in any selected column.
+
+        Args:
+            *columns: Column references to check. Omit them to check every column.
+                Empty lists, null list elements, and NaN values count as present.
+
+        Returns:
+            A frame with the same column types and declared nullability.
+
+        Raises:
+            TypeError: If an argument is not a column reference.
+        """
+        names: list[str] = []
+        for column in columns:
+            if not isinstance(column, _ColumnRef):
+                raise TypeError("Expected a column reference")
+            field, _ = _projection_parts(column)
+            names.append(self._columns.resolve_field(field).name)
+        return type(self)(self.raw.drop_nulls(subset=names or None), self._columns)
 
     def pipe[R](self, func: Callable[[Self], R]) -> R:
         return func(self)

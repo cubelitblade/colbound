@@ -62,6 +62,26 @@ def test_public_query_attributes() -> None:
         assert not hasattr(output, "project")
 
 
+def test_installed_drop_nulls() -> None:
+    class Order(cb.Schema):
+        quantity: cb.String
+        price: cb.Field[float | None]
+
+    df = Order.DataFrame({"quantity": ["2", "bad", "3"], "price": [1.5, 2.0, None]})
+    units = Order.quantity.cast(pl.Int64, strict=False).alias("units")
+    parsed = df.with_columns(units)
+    clean = parsed.drop_nulls(parsed.col(units), Order.price)
+    assert_type(clean[Order.price], cb.Series[float | None])
+    assert_type(clean["units"], cb.Series[int | None])
+    assert_type(clean.col(units), cb.Column[Literal["units"], int | None])
+    assert clean.select(clean.col(units).fill_null(0).alias("qty"))["qty"].to_list() == [2]
+    projected = parsed.select(parsed.col(units))
+    assert projected.drop_nulls(projected.col(units))["units"].to_list() == [2, 3]
+    quantity = cb.column("quantity", pl.String)
+    standalone = cb.from_polars(df.raw.select("quantity"), quantity)
+    assert standalone.drop_nulls(quantity)["quantity"].to_list() == ["2", "bad", "3"]
+
+
 def test_installed_query_types() -> None:
     units = cb.column("units", pl.Int64)
     orders = cb.from_polars(pl.DataFrame({"units": [1, 2]}), units)
@@ -387,6 +407,7 @@ if __name__ == "__main__":
     test_query_helpers_are_private()
     test_installed_field_annotations()
     test_public_query_attributes()
+    test_installed_drop_nulls()
     test_installed_query_types()
     test_installed_list_columns()
     test_named_expression_helpers()

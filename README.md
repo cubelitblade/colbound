@@ -83,6 +83,25 @@ summary.raw.rows()  # [(5.0, 10.0)]
 - Filling nulls before `mean()` includes the replacements in the average. An empty frame still yields null.
   Filling nulls after `mean()` supplies a default only when there are no non-null values. The result type is `float`.
 
+### Drop rows with nulls
+
+Use `drop_nulls()` to check every column, or pass column references to check a subset. A row is dropped
+if any checked cell is null. The result preserves the row order, all columns, and their declared types.
+
+```python
+priced = orders.drop_nulls(Order.price)
+priced[Order.price].to_list()  # list[float | None] -> [10.0]
+
+units = Order.quantity.cast(pl.Int64, strict=False).alias("units")
+parsed = orders.with_columns(units)
+complete = parsed.drop_nulls(parsed.col(units), Order.price)
+complete["units"].to_list()  # list[int | None] -> [2]
+```
+
+Use model fields, standalone columns, or `frame.col(saved)` for a stored result. To check a computed
+expression directly, use `filter(expr.is_not_null())`. A null list drops the row. Empty lists, lists
+with null elements, and floating-point `NaN` values count as present.
+
 ## List columns
 
 Use `cb.Field[list[T]]` to declare a single-level list. Elements can be strings, integers, floats, or Booleans.
