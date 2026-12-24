@@ -12,6 +12,8 @@ from colbound.frame import FieldType
 def test_package_declares_inline_types() -> None:
     assert files(cb).joinpath("py.typed").is_file()
     assert not hasattr(cb, "generate")
+    assert "NamedExpr" in cb.__all__
+    assert not hasattr(cb, "Named")
     assert find_spec("colbound.stubgen") is None
 
 
@@ -90,7 +92,7 @@ def test_installed_list_columns() -> None:
     required = cb.column("quantities", pl.Int16)
     orders = cb.from_polars(pl.DataFrame({"quantities": [2, 3]}, schema={"quantities": pl.Int16}), required)
     collected = required.implode().to(items)
-    assert_type(collected, cb.Named[Literal["items"], list[int | None], cb.Scalar])
+    assert_type(collected, cb.NamedExpr[Literal["items"], list[int | None], cb.Scalar])
     output = orders.select(collected)
     assert_type(output["items"], cb.Series[list[int | None]])
     assert output.raw.dtypes == [pl.List(pl.Int16)]
@@ -99,6 +101,26 @@ def test_installed_list_columns() -> None:
 
 class Sale(cb.Schema):
     amount: cb.Int64
+
+
+def test_named_expression_helpers() -> None:
+    def tax(amount: cb.Expr[int]) -> cb.NamedExpr[Literal["tax"], float]:
+        return (amount * 0.1).alias("tax")
+
+    def revenue(amount: cb.Expr[int]) -> cb.NamedExpr[Literal["revenue"], int, cb.Scalar]:
+        return amount.sum().alias("revenue")
+
+    df = Sale.DataFrame({"amount": [10, 20, 30]})
+    fees = tax(Sale.amount)
+    assert isinstance(fees, cb.NamedExpr)
+    selected = df.select(fees)
+    assert_type(selected["tax"], cb.Series[float])
+    assert selected["tax"].to_list() == [1.0, 2.0, 3.0]
+    groups = df.group_by((Sale.amount > 10).alias("large"), maintain_order=True)
+    summary = groups.agg(fees, revenue(Sale.amount))
+    assert_type(summary["tax"], cb.Series[list[float]])
+    assert_type(summary["revenue"], cb.Series[int])
+    assert summary.raw.rows() == [(False, [1.0], 10), (True, [2.0, 3.0], 50)]
 
 
 def test_installed_model_types() -> None:
@@ -189,9 +211,9 @@ def test_expression_shapes_through_a_helper_and_projection() -> None:
     total = add_one(Sale.amount.sum())
     assert_type(per_row, cb.Expr[int])
     assert_type(total, cb.Expr[int, cb.Scalar])
-    assert_type(total.to(Sale.amount), cb.Named[_Implicit[Sale, cb.Scalar], int, cb.Scalar])
+    assert_type(total.to(Sale.amount), cb.NamedExpr[_Implicit[Sale, cb.Scalar], int, cb.Scalar])
     named = total.alias("total")
-    assert_type(named, cb.Named[Literal["total"], int, cb.Scalar])
+    assert_type(named, cb.NamedExpr[Literal["total"], int, cb.Scalar])
     only = df.select(named)
     assert only.raw.rows() == [(161,)]
     assert_type(add_one(only.col(named)), cb.Expr[int])
@@ -349,6 +371,7 @@ if __name__ == "__main__":
     test_public_query_attributes()
     test_installed_query_types()
     test_installed_list_columns()
+    test_named_expression_helpers()
     test_installed_model_types()
     test_implicit_target_in_select_and_group_by()
     test_installed_predicates()

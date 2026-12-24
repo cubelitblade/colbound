@@ -4,7 +4,7 @@ from typing import Annotated
 
 import polars as pl
 
-from .expressions import Column, Expr, Field, Named, Rows, Scalar, column
+from .expressions import Column, Expr, Field, NamedExpr, Rows, Scalar, column
 from .frame import Frame, Series, from_polars
 from .schema import Schema
 
@@ -34,7 +34,7 @@ __all__ = [
     "Int16",
     "Int32",
     "Int64",
-    "Named",
+    "NamedExpr",
     "Rows",
     "Scalar",
     "Schema",

@@ -10,7 +10,7 @@ from ._lookup import FieldType, Series, _Columns, _ExprLookup, _FieldBatch, _Lay
 from .expressions import (
     Column,
     Expr,
-    Named,
+    NamedExpr,
     Rows,
     Scalar,
     _ListItem,
@@ -48,7 +48,7 @@ type _NonEmpty[T] = tuple[T, *tuple[T, ...]]
 type _ThreeOrMore[T] = tuple[T, T, T, *tuple[T, ...]]
 type _FourOrMore[T] = tuple[T, T, T, T, *tuple[T, ...]]
 type _SevenOrMore[T] = tuple[T, T, T, T, T, T, T, *tuple[T, ...]]
-type _NamedOutput[Name: str, Value] = Named[Name, Value, Rows] | Named[Name, Value, Scalar]
+type _NamedOutput[Name: str, Value] = NamedExpr[Name, Value, Rows] | NamedExpr[Name, Value, Scalar]
 type _FilterPredicate = _Predicate[Rows] | _Predicate[Scalar]
 type _Output[Owner, Name: str, Value] = (
     Column[Name, Value] | _NamedOutput[Name, Value] | _ModelColumn[Owner, Value, Name]
@@ -778,18 +778,18 @@ type _Aggregates[
     Boolean: str,
     NullableBoolean: str,
 ] = (
-    Named[Text, str, Scalar]
-    | Named[Integer, int, Scalar]
-    | Named[Real, float, Scalar]
-    | Named[NullableReal, float | None, Scalar]
-    | Named[NullableText, str | None, Scalar]
-    | Named[NullableInteger, int | None, Scalar]
-    | Named[Boolean, bool, Scalar]
-    | Named[NullableBoolean, bool | None, Scalar]
+    NamedExpr[Text, str, Scalar]
+    | NamedExpr[Integer, int, Scalar]
+    | NamedExpr[Real, float, Scalar]
+    | NamedExpr[NullableReal, float | None, Scalar]
+    | NamedExpr[NullableText, str | None, Scalar]
+    | NamedExpr[NullableInteger, int | None, Scalar]
+    | NamedExpr[Boolean, bool, Scalar]
+    | NamedExpr[NullableBoolean, bool | None, Scalar]
 )
 
 
-type _Collected[Name: str, Item] = Named[Name, Item, Rows] | Named[Name, list[Item], Scalar]
+type _Collected[Name: str, Item] = NamedExpr[Name, Item, Rows] | NamedExpr[Name, list[Item], Scalar]
 
 
 type _ListAggregates[
@@ -818,14 +818,14 @@ type _ListAggregates[
     | _Collected[NullableIntegerList, int | None]
     | _Collected[BooleanList, bool]
     | _Collected[NullableBooleanList, bool | None]
-    | Named[OptionalTextList, list[str] | None, Scalar]
-    | Named[OptionalIntegerList, list[int] | None, Scalar]
-    | Named[OptionalRealList, list[float] | None, Scalar]
-    | Named[OptionalNullableRealList, list[float | None] | None, Scalar]
-    | Named[OptionalNullableTextList, list[str | None] | None, Scalar]
-    | Named[OptionalNullableIntegerList, list[int | None] | None, Scalar]
-    | Named[OptionalBooleanList, list[bool] | None, Scalar]
-    | Named[OptionalNullableBooleanList, list[bool | None] | None, Scalar]
+    | NamedExpr[OptionalTextList, list[str] | None, Scalar]
+    | NamedExpr[OptionalIntegerList, list[int] | None, Scalar]
+    | NamedExpr[OptionalRealList, list[float] | None, Scalar]
+    | NamedExpr[OptionalNullableRealList, list[float | None] | None, Scalar]
+    | NamedExpr[OptionalNullableTextList, list[str | None] | None, Scalar]
+    | NamedExpr[OptionalNullableIntegerList, list[int | None] | None, Scalar]
+    | NamedExpr[OptionalBooleanList, list[bool] | None, Scalar]
+    | NamedExpr[OptionalNullableBooleanList, list[bool | None] | None, Scalar]
 )
 
 
@@ -857,27 +857,27 @@ class _GroupBy[*Keys](_GroupByBase):
     # over the overloads instead of recording its name in both groups.
     @overload
     def agg[Name: str, Value](
-        self, output: Named[Name, Value, Scalar], /
+        self, output: NamedExpr[Name, Value, Scalar], /
     ) -> Frame[None, *Keys, FieldType[Name, Value]]: ...
     @overload
     def agg[Name: str, Item: _ListItem](
-        self, output: Named[Name, Item, Rows], /
+        self, output: NamedExpr[Name, Item, Rows], /
     ) -> Frame[None, *Keys, FieldType[Name, list[Item]]]: ...
     @overload
     def agg[First: str, Left: _ListItem, Second: str, Right: _ListItem](
-        self, first: Named[First, Left, Rows], second: Named[Second, Right, Rows], /
+        self, first: NamedExpr[First, Left, Rows], second: NamedExpr[Second, Right, Rows], /
     ) -> Frame[None, *Keys, FieldType[First, list[Left]], FieldType[Second, list[Right]]]: ...
     @overload
     def agg[First: str, Left: _ListItem, Second: str, Right](
-        self, first: Named[First, Left, Rows], second: Named[Second, Right, Scalar], /
+        self, first: NamedExpr[First, Left, Rows], second: NamedExpr[Second, Right, Scalar], /
     ) -> Frame[None, *Keys, FieldType[First, list[Left]], FieldType[Second, Right]]: ...
     @overload
     def agg[First: str, Left, Second: str, Right: _ListItem](
-        self, first: Named[First, Left, Scalar], second: Named[Second, Right, Rows], /
+        self, first: NamedExpr[First, Left, Scalar], second: NamedExpr[Second, Right, Rows], /
     ) -> Frame[None, *Keys, FieldType[First, Left], FieldType[Second, list[Right]]]: ...
     @overload
     def agg[First: str, Left, Second: str, Right](
-        self, first: Named[First, Left, Scalar], second: Named[Second, Right, Scalar], /
+        self, first: NamedExpr[First, Left, Scalar], second: NamedExpr[Second, Right, Scalar], /
     ) -> Frame[None, *Keys, FieldType[First, Left], FieldType[Second, Right]]: ...
     @overload
     def agg[

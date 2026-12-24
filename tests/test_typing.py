@@ -360,6 +360,7 @@ def test_typed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "cb.column(pl.Int64)",
         'cb.Schema({"units": int})',
         "cb.generate(Sale)",
+        "from colbound import Named",
         "from colbound import Columns",
         "from colbound import GroupBy",
         'df.col("tax")',

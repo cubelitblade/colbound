@@ -14,6 +14,8 @@ Public releases use their release dates.
 
 ### Changed
 
+- Renamed `cb.Named` to `cb.NamedExpr`. Update imports and return annotations. The name, value type,
+  and shape parameters keep their original order.
 - The class behind `cb.Field[T]` is now named `Field`. Replace direct imports of `Descriptor` with
   `from colbound import Field`. Model columns now use a private type. If you annotated a helper parameter
   with `BoundColumn` for arithmetic, use `cb.Expr[T]` for the value type you need.

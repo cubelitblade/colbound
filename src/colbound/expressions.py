@@ -643,34 +643,34 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     # A descriptor's missing literal name would match even an empty
     # group of names. Keep its model and shape until the frame is known.
     @overload
-    def to[Owner](self, target: _ModelColumn[Owner, _Value]) -> Named[_Implicit[Owner, _Shape], _Value, _Shape]: ...
+    def to[Owner](self, target: _ModelColumn[Owner, _Value]) -> NamedExpr[_Implicit[Owner, _Shape], _Value, _Shape]: ...
     @overload
-    def to[Name: str](self, target: Column[Name, _Value]) -> Named[Name, _Value, _Shape]: ...
+    def to[Name: str](self, target: Column[Name, _Value]) -> NamedExpr[Name, _Value, _Shape]: ...
     @overload
     def to[Owner](
         self, target: _ModelColumn[Owner, _Value | None]
-    ) -> Named[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
+    ) -> NamedExpr[_Implicit[Owner, _Shape], _Value | None, _Shape]: ...
     @overload
-    def to[Name: str](self, target: Column[Name, _Value | None]) -> Named[Name, _Value | None, _Shape]: ...
+    def to[Name: str](self, target: Column[Name, _Value | None]) -> NamedExpr[Name, _Value | None, _Shape]: ...
     @overload
     def to[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape], target: _ModelColumn[Owner, list[Item | None]]
-    ) -> Named[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
+    ) -> NamedExpr[_Implicit[Owner, _Shape], list[Item | None], _Shape]: ...
     @overload
     def to[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape], target: Column[Name, list[Item | None]]
-    ) -> Named[Name, list[Item | None], _Shape]: ...
+    ) -> NamedExpr[Name, list[Item | None], _Shape]: ...
     @overload
     def to[Owner, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
         target: _ModelColumn[Owner, list[Item | None] | None],
-    ) -> Named[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
+    ) -> NamedExpr[_Implicit[Owner, _Shape], list[Item | None] | None, _Shape]: ...
     @overload
     def to[Name: str, Item: _ListItem](
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
         target: Column[Name, list[Item | None] | None],
-    ) -> Named[Name, list[Item | None] | None, _Shape]: ...
-    def to[Target](self, target: _ColumnRef[Target]) -> Named[str, Target, _Shape]:
+    ) -> NamedExpr[Name, list[Item | None] | None, _Shape]: ...
+    def to[Target](self, target: _ColumnRef[Target]) -> NamedExpr[str, Target, _Shape]:
         """Bind to a declared output without converting any values.
 
         Returns:
@@ -682,7 +682,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
                 in the column or its list elements.
         """
         field, _ = _projection_parts(target)
-        return Named(Expr(self._plan.bind(field)), field)
+        return NamedExpr(Expr(self._plan.bind(field)), field)
 
     @overload
     def sum(self: _Predicate[_Shape]) -> Expr[int, Scalar]: ...
@@ -759,13 +759,13 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         raw = self._plan.raw.any(ignore_nulls=ignore_nulls)
         return Expr(_ExprPlan(raw, self._plan.inputs, bool, nullable=self._plan.nullable and not ignore_nulls))
 
-    def alias[Name: LiteralString](self, name: Name) -> Named[Name, _Value, _Shape]:
+    def alias[Name: LiteralString](self, name: Name) -> NamedExpr[Name, _Value, _Shape]:
         """Name the computation.
 
         Returns:
             A named computation. Pass it to the result frame's `col()` to read the stored value.
         """
-        return Named(self, _FieldSpec(name, self._plan.value_type, self._plan.nullable))
+        return NamedExpr(self, _FieldSpec(name, self._plan.value_type, self._plan.nullable))
 
 
 class _Implicit[Owner, Shape](str):
@@ -819,8 +819,12 @@ class _OutputKey[Name: str, Allowed: str, Value, Shape](_Candidate[Name, Allowed
 
 
 @dataclass(frozen=True)
-class Named[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]):
-    """Evaluate with select() or read the materialized column with col()."""
+class NamedExpr[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]):
+    """Pair an expression with its output name and field constraints.
+
+    Pass the named expression to select() or agg() to evaluate it, or to the
+    result frame's col() to read the stored column. Use expr for further calculations.
+    """
 
     if TYPE_CHECKING:
 
@@ -829,9 +833,9 @@ class Named[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]
         # A reduction already produces one cell per group, even for implode().
         # Only row expressions acquire a list, and nested lists are unsupported.
         @overload
-        def _group_type(self: Named[Name, Value, Scalar]) -> FieldType[Name, Value]: ...
+        def _group_type(self: NamedExpr[Name, Value, Scalar]) -> FieldType[Name, Value]: ...
         @overload
-        def _group_type[Item: _ListItem](self: Named[Name, Item, Rows]) -> FieldType[Name, list[Item]]: ...
+        def _group_type[Item: _ListItem](self: NamedExpr[Name, Item, Rows]) -> FieldType[Name, list[Item]]: ...
         def _group_type(self) -> object: ...
 
 
@@ -847,7 +851,7 @@ def _projection_parts(output: object) -> tuple[_FieldSpec, _ExprPlan]:
     match output:
         case _ColumnRef(_plan=plan):
             return plan.inputs[0], plan
-        case Named(_spec=field, expr=expr):
+        case NamedExpr(_spec=field, expr=expr):
             return field, _plan_of(expr)
         case _:
             raise TypeError("Expected a column or a named expression. Use .alias() to name a computation.")

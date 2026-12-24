@@ -210,6 +210,24 @@ Selecting `adjusted` alone produces one row. When you select it alongside a row 
 Polars broadcasts the aggregate value to every row. Columns read back from the result frame participate
 in subsequent calculations as row expressions.
 
+If a helper also names the output, use `cb.NamedExpr` to preserve the name, value type, and shape.
+Use `Literal` for a fixed output name. The default shape is `cb.Rows`.
+
+```python
+from typing import Literal
+
+
+def sales_tax(amount: cb.Expr[int]) -> cb.NamedExpr[Literal["tax"], float]:
+    return (amount * 0.1).alias("tax")
+
+
+fee = sales_tax(Sale.amount)
+df.select(fee)["tax"].to_list()  # list[float] -> [12.0, 4.0]
+```
+
+For a named reduction, include the shape as in `cb.NamedExpr[Literal["revenue"], int, cb.Scalar]`.
+Use `fee.expr` to continue the calculation or pass `fee` directly to `select()` or `agg()`.
+
 ## Group and aggregate data
 
 Pass one or more grouping keys to `group_by()` and name each output in `agg()`. The result contains only
