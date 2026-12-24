@@ -37,6 +37,25 @@ def test_installed_field_annotations() -> None:
     assert priced["total"].to_list() == [3.0]
 
 
+def test_public_query_attributes() -> None:
+    df = Sale.DataFrame({"amount": [20, 40]})
+    amount = Sale.amount
+    tax = (amount * 0.1).alias("tax")
+    values = df[amount]
+    assert df.raw.columns == ["amount"]
+    assert values.raw.to_list() == [20, 40]
+    assert_type(tax.expr, cb.Expr[float])
+    assert df.select((tax.expr * 2).alias("double"))["double"].to_list() == [4.0, 8.0]
+    assert not hasattr(df, "columns")
+    assert not hasattr(values, "value_types")
+    assert not hasattr(values, "element_types")
+    assert not hasattr(vars(Sale)["amount"], "field")
+    assert not hasattr(tax, "field")
+    for output in (amount, tax):
+        assert not hasattr(output, "plan")
+        assert not hasattr(output, "project")
+
+
 def test_installed_query_types() -> None:
     units = cb.column("units", pl.Int64)
     orders = cb.from_polars(pl.DataFrame({"units": [1, 2]}), units)
@@ -327,6 +346,7 @@ if __name__ == "__main__":
     test_package_declares_inline_types()
     test_query_helpers_are_private()
     test_installed_field_annotations()
+    test_public_query_attributes()
     test_installed_query_types()
     test_installed_list_columns()
     test_installed_model_types()

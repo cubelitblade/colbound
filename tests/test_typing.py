@@ -263,6 +263,13 @@ assert tags[Tags.ids].to_list() == [[1, None]]
 """
 
 RUNTIME_ONLY = """
+try:
+    df.select(Sale.units + 1)
+except TypeError as exc:
+    assert "alias()" in str(exc)
+else:
+    raise AssertionError("Unnamed calculation accepted")
+
 for factory, argument in [(cb.column, pl.Int64), (cb.Schema, {"units": int})]:
     try:
         factory(argument)
@@ -574,6 +581,13 @@ def test_model_and_projection_types(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         'tax_only["fee"]',
         "tax_only.filter(lambda col: col(fee) > 0)",
         "tax.ref",
+        "tax.field",
+        "tax.plan",
+        "tax.project()",
+        "Sale.amount.plan",
+        "df.columns",
+        "df[Sale.amount].value_types",
+        "df[Sale.amount].element_types",
         'four.col("missing")',
         "batch[Sale.amount]",
         'df.col("tax")',

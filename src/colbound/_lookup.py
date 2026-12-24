@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Never, overload
 
-from ._fields import ListType, _FieldSpec
-from .expressions import Column, Expr, Plan, Rows, _Candidate, _ModelColumn, _OutputKey, read
+from ._fields import _FieldSpec, _ListType
+from .expressions import Column, Expr, Rows, _Candidate, _ExprPlan, _ModelColumn, _OutputKey, _projection_parts, read
 
 if TYPE_CHECKING:
     import polars as pl
@@ -13,18 +13,18 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class Series[T]:
     raw: pl.Series
-    value_types: tuple[type[T], ...]
-    element_types: tuple[type, ...] = ()
+    _value_types: tuple[type[T], ...]
+    _element_types: tuple[type, ...] = ()
 
     def to_list(self) -> list[T]:
         result: list[T] = []
         for value in self.raw.to_list():
-            if not isinstance(value, self.value_types):
+            if not isinstance(value, self._value_types):
                 raise TypeError(f"Unexpected value type in {self.raw.name}")
             if (
-                self.element_types
+                self._element_types
                 and isinstance(value, list)
-                and any(not isinstance(item, self.element_types) for item in value)
+                and any(not isinstance(item, self._element_types) for item in value)
             ):
                 raise TypeError(f"Unexpected list element in {self.raw.name}")
             result.append(value)
@@ -65,7 +65,7 @@ class FieldType[Name: str, Value](tuple[Expr[Value], Name]):
     __slots__ = ()
 
 
-class ListBatch[
+class _ListFieldBatch[
     TextList: str,
     IntegerList: str,
     RealList: str,
@@ -88,12 +88,12 @@ class ListBatch[
 
 # An empty variadic tail alone lets Pyright infer Any for list names on
 # scalar batches. Seed the tuple with an empty group so typos stay invalid.
-type _NoLists = ListBatch[
+type _NoLists = _ListFieldBatch[
     Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never, Never
 ]
 
 
-class Batch[
+class _FieldBatch[
     Text: str,
     Integer: str,
     Real: str,
@@ -104,7 +104,7 @@ class Batch[
     NullableBoolean: str,
     *Lists,
 ](tuple[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean, _NoLists, *Lists]):
-    """Group names by value type. Only mixed list projections add a ListBatch."""
+    """Group names by value type. Only mixed list projections add a _ListFieldBatch."""
 
     # Match the tuple base in _Layout so consecutive batches can contribute
     # different names to the same group. A variadic class alone is invariant.
@@ -174,7 +174,7 @@ type _Layout[
         Boolean,
         NullableBoolean,
         *tuple[
-            ListBatch[
+            _ListFieldBatch[
                 TextList,
                 IntegerList,
                 RealList,
@@ -208,7 +208,7 @@ type _ListKey[Name: str, Allowed: str, Item, Shape] = (
 
 
 @dataclass(frozen=True)
-class _Expressions[
+class _ExprLookup[
     Text: str,
     Integer: str,
     Real: str,
@@ -407,8 +407,9 @@ class _Expressions[
         | _ListKey[str, str, Value, Shape]
         | _Candidate[str, str, str, Value, Shape],
     ) -> _ColumnExpr | Column[str, Value] | Column[str, list[Value]]:
-        if isinstance(name, _Candidate):
-            return Column(read(self.columns.resolve_field(name.field, stored_output=True)))
+        match name:
+            case _Candidate(_spec=field):
+                return Column(read(self.columns.resolve_field(field, stored_output=True)))
         return Expr(read(self.columns.field(name)))
 
 
@@ -524,14 +525,15 @@ class _SeriesLookup[
         | Series[Value]
     ):
         if isinstance(name, _ModelColumn):
-            self.columns.resolve(name.plan)
-            name = name.project()[0].name
+            field, plan = _projection_parts(name)
+            self.columns.resolve(plan)
+            name = field.name
         field = self.columns.field(name)
         value_type = field.value_type
         elements: tuple[type, ...] = ()
-        if isinstance(value_type, ListType):
-            item = value_type.value_type
-            elements = (item, type(None)) if value_type.nullable else (item,)
+        if isinstance(value_type, _ListType):
+            item = value_type.item_type
+            elements = (item, type(None)) if value_type.item_nullable else (item,)
             value_type = list
         types = (value_type, type(None)) if field.nullable else (value_type,)
         return Series[object](self.raw.get_column(name), types, elements)
@@ -553,13 +555,13 @@ class _Columns[Layout]:
             raise ValueError(f"Unrelated column: {field.name}")
         return stored
 
-    def resolve(self, plan: Plan) -> pl.Expr:
+    def resolve(self, plan: _ExprPlan) -> pl.Expr:
         for field in plan.inputs:
             self.resolve_field(field)
         return plan.raw
 
     @property
-    def _lookup[
+    def _expr_lookup[
         Text: str = Never,
         Integer: str = Never,
         Real: str = Never,
@@ -613,7 +615,7 @@ class _Columns[Layout]:
                 OptionalNullableBooleanList,
             ]
         ],
-    ) -> _Expressions[
+    ) -> _ExprLookup[
         Text,
         Integer,
         Real,
@@ -639,8 +641,8 @@ class _Columns[Layout]:
         OptionalBooleanList,
         OptionalNullableBooleanList,
     ]:
-        return _Expressions(self)
+        return _ExprLookup(self)
 
     # Bind names from the receiver before the key can influence inference.
-    __getitem__ = _lookup
-    __call__ = _lookup
+    __getitem__ = _expr_lookup
+    __call__ = _expr_lookup

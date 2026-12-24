@@ -5,9 +5,20 @@ from typing import TYPE_CHECKING, Never, Protocol, Self, overload
 
 import polars as pl
 
-from ._fields import ListType, _FieldSpec
-from ._lookup import Batch, FieldType, ListBatch, Series, _Columns, _Expressions, _Layout, _SeriesLookup
-from .expressions import Column, Expr, Named, Plan, Rows, Scalar, _ListItem, _ModelColumn, _Predicate
+from ._fields import _FieldSpec, _ListType
+from ._lookup import FieldType, Series, _Columns, _ExprLookup, _FieldBatch, _Layout, _ListFieldBatch, _SeriesLookup
+from .expressions import (
+    Column,
+    Expr,
+    Named,
+    Rows,
+    Scalar,
+    _ListItem,
+    _ModelColumn,
+    _plan_of,
+    _Predicate,
+    _projection_parts,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -19,10 +30,10 @@ __all__ = ["FieldType", "Frame", "Input", "Series", "from_polars"]
 
 
 class _Projectable(Protocol):
-    def project(self) -> tuple[_FieldSpec, Plan]: ...
+    def _project_type(self) -> object: ...
 
 
-# Static counterparts of project(). Bound columns require the current owner.
+# Static counterparts of _projection_parts(). Bound columns require the current owner.
 # Other outputs contribute Never in that position and can be used with any owner.
 class _Projection[Owner, Stored](_Projectable, Protocol):
     def _project_type(self) -> tuple[Owner, Stored]: ...
@@ -164,9 +175,7 @@ def _resolve_outputs(
     names = {field.name for field in fields}
     exprs: list[pl.Expr] = []
     for output in outputs:
-        if not hasattr(output, "project"):
-            raise TypeError("Expected a column or a named expression. Use .alias() to name a computation.")
-        field, plan = output.project()
+        field, plan = _projection_parts(output)
         if field.name in names:
             raise ValueError(f"Duplicate output: {field.name}")
         names.add(field.name)
@@ -180,41 +189,41 @@ def _validate(raw: pl.DataFrame, fields: tuple[_FieldSpec, ...]) -> None:
         raise ValueError("Expected exactly the declared columns in order")
     for field, series in zip(fields, raw.iter_columns(), strict=True):
         if not field.accepts(series.dtype):
-            raise TypeError(f"{field.name} requires {field.physical}, got {series.dtype}")
+            raise TypeError(f"{field.name} requires {field.physical_dtype}, got {series.dtype}")
         if not field.nullable and series.null_count():
             raise ValueError(f"{field.name} contains nulls")
         # Empty and missing lists have no elements to validate.
         if (
-            isinstance(field.dtype, ListType)
-            and not field.dtype.nullable
+            isinstance(field.dtype, _ListType)
+            and not field.dtype.item_nullable
             and series.explode(empty_as_null=False, keep_nulls=False).null_count()
         ):
             raise ValueError(f"{field.name} contains null elements")
 
 
 @dataclass(frozen=True)
-class _View[Owner, Layout]:
+class _FrameBase[Owner, Layout]:
     """Expose the whole layout covariantly for lookup, even though *Fields is invariant."""
 
     raw: pl.DataFrame
-    columns: _Columns[object]
+    _columns: _Columns[object]
 
     def __post_init__(self) -> None:
-        _validate(self.raw, self.columns.fields)
+        _validate(self.raw, self._columns.fields)
 
 
 @dataclass(frozen=True)
-class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
+class Frame[Owner, *Fields](_FrameBase[Owner, tuple[None, *Fields]]):
     """Track the intact input model and the fields contributed by each projection.
 
     Filtering preserves both. A select starts a new layout without the model.
     The leading None keeps the empty layout concrete for type inference.
     """
 
-    columns: _Columns[tuple[None, *Fields]]
+    _columns: _Columns[tuple[None, *Fields]]
 
     @property
-    def _lookup[
+    def _series_lookup[
         Text: str = Never,
         Integer: str = Never,
         Real: str = Never,
@@ -240,7 +249,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         OptionalBooleanList: str = Never,
         OptionalNullableBooleanList: str = Never,
     ](
-        self: _View[
+        self: _FrameBase[
             Owner,
             _Layout[
                 Text,
@@ -296,10 +305,10 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         OptionalBooleanList,
         OptionalNullableBooleanList,
     ]:
-        return _SeriesLookup(self.raw, self.columns)
+        return _SeriesLookup(self.raw, self._columns)
 
     # As with _Columns, specialize the lookup before accepting the user's key.
-    __getitem__ = _lookup
+    __getitem__ = _series_lookup
 
     @property
     def col[
@@ -328,7 +337,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         OptionalBooleanList: str = Never,
         OptionalNullableBooleanList: str = Never,
     ](
-        self: _View[
+        self: _FrameBase[
             Owner,
             _Layout[
                 Text,
@@ -357,7 +366,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
                 OptionalNullableBooleanList,
             ],
         ],
-    ) -> _Expressions[
+    ) -> _ExprLookup[
         Text,
         Integer,
         Real,
@@ -383,13 +392,13 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         OptionalBooleanList,
         OptionalNullableBooleanList,
     ]:
-        return _Expressions(self.columns)
+        return _ExprLookup(self._columns)
 
     def filter(
         self, predicate: _FilterPredicate | Callable[[_Columns[tuple[None, *Fields]]], _FilterPredicate]
     ) -> Self:
-        expr = predicate if isinstance(predicate, Expr) else predicate(self.columns)
-        return type(self)(self.raw.filter(self.columns.resolve(expr.plan)), self.columns)
+        expr = predicate if isinstance(predicate, Expr) else predicate(self._columns)
+        return type(self)(self.raw.filter(self._columns.resolve(_plan_of(expr))), self._columns)
 
     def pipe[R](self, func: Callable[[Self], R]) -> R:
         return func(self)
@@ -397,7 +406,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     def _project(self, outputs: Sequence[_Projectable], *, keep: bool) -> tuple[pl.DataFrame, tuple[_FieldSpec, ...]]:
         if not outputs:
             raise ValueError("Expected at least one output")
-        exprs, fields = _resolve_outputs(self.columns, outputs, self.columns.fields if keep else ())
+        exprs, fields = _resolve_outputs(self._columns, outputs, self._columns.fields if keep else ())
         raw = self.raw.with_columns(exprs) if keep else self.raw.select(exprs)
         return raw, fields
 
@@ -422,7 +431,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         ],
         maintain_order: bool = False,
     ) -> _GroupBy[
-        Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+        _FieldBatch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
     ]: ...
     @overload
     def group_by[
@@ -476,7 +485,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         ],
         maintain_order: bool = False,
     ) -> _GroupBy[
-        Batch[
+        _FieldBatch[
             Text,
             Integer,
             Real,
@@ -486,7 +495,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             Boolean,
             NullableBoolean,
             *tuple[
-                ListBatch[
+                _ListFieldBatch[
                     TextList,
                     IntegerList,
                     RealList,
@@ -508,11 +517,11 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             ],
         ]
     ]: ...
-    def group_by(self, *by: _Projectable, maintain_order: bool = False) -> _Grouping:
+    def group_by(self, *by: _Projectable, maintain_order: bool = False) -> _GroupByBase:
         if not by:
             raise ValueError("Expected at least one grouping key")
-        keys, fields = _resolve_outputs(self.columns, by)
-        return _GroupBy[object](self.raw.group_by(*keys, maintain_order=maintain_order), self.columns, fields)
+        keys, fields = _resolve_outputs(self._columns, by)
+        return _GroupBy[object](self.raw.group_by(*keys, maintain_order=maintain_order), self._columns, fields)
 
     # Keep up to three fields in order. For four to six, infer a union of the
     # stored fields for lookup. Match the batch overloads first for wider calls
@@ -543,7 +552,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             _Outputs[Owner, Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
-        None, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+        None, _FieldBatch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
     ]: ...
     @overload
     def select[
@@ -597,7 +606,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
         ],
     ) -> Frame[
         None,
-        Batch[
+        _FieldBatch[
             Text,
             Integer,
             Real,
@@ -607,7 +616,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             Boolean,
             NullableBoolean,
             *tuple[
-                ListBatch[
+                _ListFieldBatch[
                     TextList,
                     IntegerList,
                     RealList,
@@ -631,7 +640,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ]: ...
     @overload
     def select[Stored](self, *outputs: *_FourOrMore[_Projection[Owner, Stored]]) -> Frame[None, Stored]: ...
-    def select(self, *outputs: _Projectable) -> _View[None, object]:
+    def select(self, *outputs: _Projectable) -> _FrameBase[None, object]:
         raw, fields = self._project(outputs, keep=False)
         return Frame[None](raw, _Columns(fields))
 
@@ -663,7 +672,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ) -> Frame[
         Owner,
         *Fields,
-        Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
+        _FieldBatch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
     ]: ...
     @overload
     def with_columns[
@@ -718,7 +727,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     ) -> Frame[
         Owner,
         *Fields,
-        Batch[
+        _FieldBatch[
             Text,
             Integer,
             Real,
@@ -728,7 +737,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
             Boolean,
             NullableBoolean,
             *tuple[
-                ListBatch[
+                _ListFieldBatch[
                     TextList,
                     IntegerList,
                     RealList,
@@ -754,7 +763,7 @@ class Frame[Owner, *Fields](_View[Owner, tuple[None, *Fields]]):
     def with_columns[Stored](
         self, *outputs: *_FourOrMore[_Projection[Owner, Stored]]
     ) -> Frame[Owner, *Fields, Stored]: ...
-    def with_columns(self, *outputs: _Projectable) -> _View[Owner, object]:
+    def with_columns(self, *outputs: _Projectable) -> _FrameBase[Owner, object]:
         raw, fields = self._project(outputs, keep=True)
         return type(self)(raw, _Columns(fields))
 
@@ -823,23 +832,23 @@ type _ListAggregates[
 def _grouped_field(field: _FieldSpec, dtype: pl.DataType) -> _FieldSpec:
     # Polars determines whether a computation collected its inputs. Preserve
     # declaration identity separately so the original row plan cannot read a list.
-    if isinstance(field.dtype, ListType):
+    if isinstance(field.dtype, _ListType):
         if isinstance(dtype, pl.List) and isinstance(dtype.inner, pl.List):
             raise TypeError(f"{field.name} produced a nested list")
         return field
     if isinstance(dtype, pl.List):
-        return _FieldSpec(field.name, ListType(field.dtype, field.nullable), collected_from=field)
+        return _FieldSpec(field.name, _ListType(field.dtype, field.nullable), collected_from=field)
     return field
 
 
 @dataclass(frozen=True)
-class _Grouping:
+class _GroupByBase:
     _groups: PolarsGroupBy
     _columns: _Columns[object]
     _keys: tuple[_FieldSpec, ...]
 
 
-class _GroupBy[*Keys](_Grouping):
+class _GroupBy[*Keys](_GroupByBase):
     """Resolve aggregates against the input and preserve the grouping keys in the output."""
 
     @overload
@@ -886,7 +895,9 @@ class _GroupBy[*Keys](_Grouping):
             _Aggregates[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
         ],
     ) -> Frame[
-        None, *Keys, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+        None,
+        *Keys,
+        _FieldBatch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
     ]: ...
     @overload
     def agg[
@@ -940,7 +951,7 @@ class _GroupBy[*Keys](_Grouping):
     ) -> Frame[
         None,
         *Keys,
-        Batch[
+        _FieldBatch[
             Text,
             Integer,
             Real,
@@ -950,7 +961,7 @@ class _GroupBy[*Keys](_Grouping):
             Boolean,
             NullableBoolean,
             *tuple[
-                ListBatch[
+                _ListFieldBatch[
                     TextList,
                     IntegerList,
                     RealList,
@@ -974,7 +985,7 @@ class _GroupBy[*Keys](_Grouping):
     ]: ...
     @overload
     def agg[Stored](self, *aggs: *_ThreeOrMore[_Grouped[Stored]]) -> Frame[None, *Keys, Stored]: ...
-    def agg(self, *aggs: _Projectable) -> _View[None, object]:
+    def agg(self, *aggs: _Projectable) -> _FrameBase[None, object]:
         exprs, fields = _resolve_outputs(self._columns, aggs, self._keys)
         result = self._groups.agg(*exprs)
         schema = result.schema
@@ -1016,7 +1027,9 @@ def from_polars[
 ](
     raw: pl.DataFrame,
     *columns: Input[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean],
-) -> Frame[None, Batch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]]: ...
+) -> Frame[
+    None, _FieldBatch[Text, Integer, Real, NullableReal, NullableText, NullableInteger, Boolean, NullableBoolean]
+]: ...
 @overload
 def from_polars[
     Text: str = Never,
@@ -1066,7 +1079,7 @@ def from_polars[
     ],
 ) -> Frame[
     None,
-    Batch[
+    _FieldBatch[
         Text,
         Integer,
         Real,
@@ -1076,7 +1089,7 @@ def from_polars[
         Boolean,
         NullableBoolean,
         *tuple[
-            ListBatch[
+            _ListFieldBatch[
                 TextList,
                 IntegerList,
                 RealList,
@@ -1098,8 +1111,8 @@ def from_polars[
         ],
     ],
 ]: ...
-def from_polars(raw: pl.DataFrame, *columns: _Projectable) -> _View[None, object]:
+def from_polars(raw: pl.DataFrame, *columns: _Projectable) -> _FrameBase[None, object]:
     if not columns or not all(isinstance(c, Column) for c in columns):
         raise TypeError("Expected input columns")
-    fields = tuple(column.project()[0] for column in columns)
+    fields = tuple(_projection_parts(column)[0] for column in columns)
     return Frame[None](raw, _Columns(fields))

@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Generic, Literal, LiteralString, Never, TypeVa
 
 import polars as pl
 
-from ._fields import ListType, _FieldSpec, declare
+from ._fields import _FieldSpec, _ListType, declare
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,16 +49,16 @@ type _ArithmeticExpr[Number: (int, float), Shape] = (
 
 
 @dataclass(frozen=True)
-class Plan:
+class _ExprPlan:
     raw: pl.Expr
     inputs: tuple[_FieldSpec, ...]
-    value_type: type | ListType
+    value_type: type | _ListType
     nullable: bool = False
 
-    def bind(self, field: _FieldSpec) -> Plan:
+    def bind(self, field: _FieldSpec) -> _ExprPlan:
         source, target = self.value_type, field.value_type
-        if isinstance(source, ListType) and isinstance(target, ListType):
-            compatible = source.value_type is target.value_type and (not source.nullable or target.nullable)
+        if isinstance(source, _ListType) and isinstance(target, _ListType):
+            compatible = source.item_type is target.item_type and (not source.item_nullable or target.item_nullable)
         else:
             compatible = source is target
         if not compatible or (self.nullable and not field.nullable):
@@ -79,7 +79,7 @@ _Shape = TypeVar("_Shape", default=Rows, infer_variance=False)
 class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters infer variance from methods.
     """Describe a computation without executing it."""
 
-    plan: Plan
+    _plan: _ExprPlan
 
     # Expression equality cannot resolve dictionary key collisions.
     __hash__ = None  # pyright: ignore[reportAssignmentType]
@@ -90,19 +90,20 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         other: object,
         *,
         propagate_nulls: bool = True,
-    ) -> Plan:
-        inputs = self.plan.inputs
+    ) -> _ExprPlan:
+        inputs = self._plan.inputs
         if isinstance(other, Expr):
-            operand = other.plan.raw
-            inputs += other.plan.inputs
-            nullable = other.plan.nullable
+            plan = _plan_of(other)
+            operand = plan.raw
+            inputs += plan.inputs
+            nullable = plan.nullable
         elif other is None or isinstance(other, (str, int, float)):
             # Passing None directly preserves Polars' comparison warning.
             operand = other
             nullable = other is None
         else:
             raise TypeError("Expected a scalar or a comparable expression")
-        return Plan(operation(operand), inputs, bool, propagate_nulls and (self.plan.nullable or nullable))
+        return _ExprPlan(operation(operand), inputs, bool, propagate_nulls and (self._plan.nullable or nullable))
 
     @overload
     def __eq__[Other = Never](
@@ -128,7 +129,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     ) -> Expr[bool | None, _Shape | Other]: ...
     # ty: ignore[incompatible-method-override]  # Polars comparisons build expressions instead of scalar bools.
     def __eq__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return Expr(self._compare(self.plan.raw.eq, other))
+        return Expr(self._compare(self._plan.raw.eq, other))
 
     eq = __eq__
 
@@ -156,7 +157,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     ) -> Expr[bool | None, _Shape | Other]: ...
     # ty: ignore[incompatible-method-override]  # Polars comparisons build expressions instead of scalar bools.
     def __ne__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return Expr(self._compare(self.plan.raw.ne, other))
+        return Expr(self._compare(self._plan.raw.ne, other))
 
     ne = __ne__
 
@@ -183,7 +184,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[str | None, _Shape], other: _TextOperand[Other]
     ) -> Expr[bool | None, _Shape | Other]: ...
     def __lt__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
-        return Expr(self._compare(self.plan.raw.lt, other))
+        return Expr(self._compare(self._plan.raw.lt, other))
 
     lt = __lt__
 
@@ -210,7 +211,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[str | None, _Shape], other: _TextOperand[Other]
     ) -> Expr[bool | None, _Shape | Other]: ...
     def __le__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
-        return Expr(self._compare(self.plan.raw.le, other))
+        return Expr(self._compare(self._plan.raw.le, other))
 
     le = __le__
 
@@ -237,7 +238,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[str | None, _Shape], other: _TextOperand[Other]
     ) -> Expr[bool | None, _Shape | Other]: ...
     def __gt__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
-        return Expr(self._compare(self.plan.raw.gt, other))
+        return Expr(self._compare(self._plan.raw.gt, other))
 
     gt = __gt__
 
@@ -264,7 +265,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[str | None, _Shape], other: _TextOperand[Other]
     ) -> Expr[bool | None, _Shape | Other]: ...
     def __ge__[Other = Never](self, other: _NumberOperand[Other] | _TextOperand[Other]) -> _Predicate[_Shape | Other]:
-        return Expr(self._compare(self.plan.raw.ge, other))
+        return Expr(self._compare(self._plan.raw.ge, other))
 
     ge = __ge__
 
@@ -279,7 +280,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def eq_missing[Other = Never](
         self, other: _NumberOperand[Other] | _TextOperand[Other]
     ) -> Expr[bool, _Shape | Other]:
-        return Expr(self._compare(self.plan.raw.eq_missing, other, propagate_nulls=False))
+        return Expr(self._compare(self._plan.raw.eq_missing, other, propagate_nulls=False))
 
     @overload
     def ne_missing[Other = Never](
@@ -292,7 +293,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def ne_missing[Other = Never](
         self, other: _NumberOperand[Other] | _TextOperand[Other]
     ) -> Expr[bool, _Shape | Other]:
-        return Expr(self._compare(self.plan.raw.ne_missing, other, propagate_nulls=False))
+        return Expr(self._compare(self._plan.raw.ne_missing, other, propagate_nulls=False))
 
     # Only a required input with strict=True guarantees a required result.
     # Polars has no direct string-to-Boolean cast, even with strict=False.
@@ -355,12 +356,12 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         target = dtype if isinstance(dtype, type) else type(dtype)
         if not issubclass(target, _CastType):
             raise TypeError(f"Expected a supported Polars scalar dtype, got {dtype!r}")
-        if isinstance(self.plan.value_type, ListType):
+        if isinstance(self._plan.value_type, _ListType):
             raise TypeError("Cannot cast list expressions")
-        if self.plan.value_type is str and target is pl.Boolean:
+        if self._plan.value_type is str and target is pl.Boolean:
             raise TypeError("Cannot cast String to Boolean")
-        raw = self.plan.raw.cast(dtype, strict=strict)
-        return Expr(Plan(raw, self.plan.inputs, dtype.to_python(), nullable=self.plan.nullable or not strict))
+        raw = self._plan.raw.cast(dtype, strict=strict)
+        return Expr(_ExprPlan(raw, self._plan.inputs, dtype.to_python(), nullable=self._plan.nullable or not strict))
 
     def fill_null[Value: (bool, int, float, str)](
         self: Expr[Value, _Shape] | Expr[Value | None, _Shape], value: Value
@@ -377,8 +378,8 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Raises:
             TypeError: For list expressions or a replacement of a different type.
         """
-        expected = self.plan.value_type
-        if isinstance(expected, ListType):
+        expected = self._plan.value_type
+        if isinstance(expected, _ListType):
             raise TypeError("Cannot fill nulls in list expressions")
         # Python permits bool where int is expected and int where float is expected.
         if type(value) is not expected:
@@ -386,22 +387,25 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
                 f"fill_null expected {expected.__name__}, got {type(value).__name__}. "
                 "Convert the replacement explicitly or cast the expression first."
             )
-        return Expr(Plan(self.plan.raw.fill_null(value), self.plan.inputs, expected))
+        return Expr(_ExprPlan(self._plan.raw.fill_null(value), self._plan.inputs, expected))
 
     def is_null(self) -> Expr[bool, _Shape]:
-        return Expr(Plan(self.plan.raw.is_null(), self.plan.inputs, bool))
+        return Expr(_ExprPlan(self._plan.raw.is_null(), self._plan.inputs, bool))
 
     def is_not_null(self) -> Expr[bool, _Shape]:
-        return Expr(Plan(self.plan.raw.is_not_null(), self.plan.inputs, bool))
+        return Expr(_ExprPlan(self._plan.raw.is_not_null(), self._plan.inputs, bool))
 
-    def _logical(self, operation: Callable[[pl.Expr | bool], pl.Expr], other: object) -> Plan:
-        if self.plan.value_type is not bool:
+    def _logical(self, operation: Callable[[pl.Expr | bool], pl.Expr], other: object) -> _ExprPlan:
+        if self._plan.value_type is not bool:
             raise TypeError("Expected a Boolean expression")
-        inputs = self.plan.inputs
-        if isinstance(other, Expr) and other.plan.value_type is bool:
-            operand = other.plan.raw
-            inputs += other.plan.inputs
-            nullable = other.plan.nullable
+        inputs = self._plan.inputs
+        if isinstance(other, Expr):
+            plan = _plan_of(other)
+            if plan.value_type is not bool:
+                raise TypeError("Expected a Boolean operand")
+            operand = plan.raw
+            inputs += plan.inputs
+            nullable = plan.nullable
         elif isinstance(other, bool):
             operand = other
             nullable = False
@@ -411,7 +415,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
             nullable = True
         else:
             raise TypeError("Expected a Boolean operand")
-        return Plan(operation(operand), inputs, bool, self.plan.nullable or nullable)
+        return _ExprPlan(operation(operand), inputs, bool, self._plan.nullable or nullable)
 
     @overload
     def __and__[Other = Never](
@@ -426,7 +430,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[bool | None, _Shape], other: _BooleanOperand[Other]
     ) -> Expr[bool | None, _Shape | Other]: ...
     def __and__[Other = Never](self, other: _BooleanOperand[Other]) -> _Predicate[_Shape | Other]:
-        return Expr(self._logical(self.plan.raw.__and__, other))
+        return Expr(self._logical(self._plan.raw.__and__, other))
 
     @overload
     def __or__[Other = Never](
@@ -441,18 +445,18 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[bool | None, _Shape], other: _BooleanOperand[Other]
     ) -> Expr[bool | None, _Shape | Other]: ...
     def __or__[Other = Never](self, other: _BooleanOperand[Other]) -> _Predicate[_Shape | Other]:
-        return Expr(self._logical(self.plan.raw.__or__, other))
+        return Expr(self._logical(self._plan.raw.__or__, other))
 
     def __rand__[Boolean: (bool, bool | None)](self: Expr[Boolean, _Shape], other: bool, /) -> Expr[Boolean, _Shape]:
-        return Expr(self._logical(self.plan.raw.__rand__, other))
+        return Expr(self._logical(self._plan.raw.__rand__, other))
 
     def __ror__[Boolean: (bool, bool | None)](self: Expr[Boolean, _Shape], other: bool, /) -> Expr[Boolean, _Shape]:
-        return Expr(self._logical(self.plan.raw.__ror__, other))
+        return Expr(self._logical(self._plan.raw.__ror__, other))
 
     def __invert__[Boolean: (bool, bool | None)](self: Expr[Boolean, _Shape]) -> Expr[Boolean, _Shape]:
-        if self.plan.value_type is not bool:
+        if self._plan.value_type is not bool:
             raise TypeError("Expected a Boolean expression")
-        return Expr(Plan(~self.plan.raw, self.plan.inputs, bool, self.plan.nullable))
+        return Expr(_ExprPlan(~self._plan.raw, self._plan.inputs, bool, self._plan.nullable))
 
     not_ = __invert__
 
@@ -467,23 +471,24 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         other: object,
         *,
         division: bool = False,
-    ) -> Plan:
-        inputs = self.plan.inputs
-        nullable = self.plan.nullable
+    ) -> _ExprPlan:
+        inputs = self._plan.inputs
+        nullable = self._plan.nullable
         if isinstance(other, Expr):
-            operand = other.plan.raw
-            other_type = other.plan.value_type
-            inputs += other.plan.inputs
-            nullable = nullable or other.plan.nullable
+            plan = _plan_of(other)
+            operand = plan.raw
+            other_type = plan.value_type
+            inputs += plan.inputs
+            nullable = nullable or plan.nullable
         elif isinstance(other, (int, float)):
             operand = other
             other_type = type(other)
         else:
             raise TypeError("Expected a number or a numeric expression")
-        if self.plan.value_type not in (int, float) or other_type not in (int, float):
+        if self._plan.value_type not in (int, float) or other_type not in (int, float):
             raise TypeError("Arithmetic requires numeric operands")
-        value_type = float if division or float in (self.plan.value_type, other_type) else int
-        return Plan(operation(operand), inputs, value_type, nullable)
+        value_type = float if division or float in (self._plan.value_type, other_type) else int
+        return _ExprPlan(operation(operand), inputs, value_type, nullable)
 
     @overload
     def __add__[Number: (int, float), Other = Never](
@@ -512,7 +517,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def __add__[Number: (int, float), Other = Never](
         self, other: float | _ArithmeticExpr[Number, Other]
     ) -> _ArithmeticExpr[Number, _Shape | Other]:
-        return Expr(self._arithmetic(self.plan.raw.__add__, other))
+        return Expr(self._arithmetic(self._plan.raw.__add__, other))
 
     @overload
     def __sub__[Number: (int, float), Other = Never](
@@ -541,7 +546,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def __sub__[Number: (int, float), Other = Never](
         self, other: float | _ArithmeticExpr[Number, Other]
     ) -> _ArithmeticExpr[Number, _Shape | Other]:
-        return Expr(self._arithmetic(self.plan.raw.__sub__, other))
+        return Expr(self._arithmetic(self._plan.raw.__sub__, other))
 
     @overload
     def __mul__[Number: (int, float), Other = Never](
@@ -570,7 +575,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def __mul__[Number: (int, float), Other = Never](
         self, other: float | _ArithmeticExpr[Number, Other]
     ) -> _ArithmeticExpr[Number, _Shape | Other]:
-        return Expr(self._arithmetic(self.plan.raw.__mul__, other))
+        return Expr(self._arithmetic(self._plan.raw.__mul__, other))
 
     @overload
     def __truediv__[Other = Never](
@@ -587,7 +592,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     def __truediv__[Other = Never](
         self, other: float | _NumericExpr[Other]
     ) -> Expr[float, _Shape | Other] | Expr[float | None, _Shape | Other]:
-        return Expr(self._arithmetic(self.plan.raw.__truediv__, other, division=True))
+        return Expr(self._arithmetic(self._plan.raw.__truediv__, other, division=True))
 
     @overload
     def __radd__[Number: (int, float)](self: Expr[int, _Shape], other: Number) -> Expr[Number, _Shape]: ...
@@ -600,7 +605,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[int | None, _Shape], other: Number
     ) -> Expr[Number | None, _Shape]: ...
     def __radd__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number, _Shape]:
-        return Expr(self._arithmetic(self.plan.raw.__radd__, other))
+        return Expr(self._arithmetic(self._plan.raw.__radd__, other))
 
     @overload
     def __rsub__[Number: (int, float)](self: Expr[int, _Shape], other: Number) -> Expr[Number, _Shape]: ...
@@ -613,7 +618,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[int | None, _Shape], other: Number
     ) -> Expr[Number | None, _Shape]: ...
     def __rsub__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number, _Shape]:
-        return Expr(self._arithmetic(self.plan.raw.__rsub__, other))
+        return Expr(self._arithmetic(self._plan.raw.__rsub__, other))
 
     @overload
     def __rmul__[Number: (int, float)](self: Expr[int, _Shape], other: Number) -> Expr[Number, _Shape]: ...
@@ -626,14 +631,14 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[int | None, _Shape], other: Number
     ) -> Expr[Number | None, _Shape]: ...
     def __rmul__[Number: (int, float)](self, other: Number) -> _ArithmeticExpr[Number, _Shape]:
-        return Expr(self._arithmetic(self.plan.raw.__rmul__, other))
+        return Expr(self._arithmetic(self._plan.raw.__rmul__, other))
 
     @overload
     def __rtruediv__(self: _NumberExpr[_Shape], other: float) -> Expr[float, _Shape]: ...
     @overload
     def __rtruediv__(self: _NullableNumberExpr[_Shape], other: float) -> Expr[float | None, _Shape]: ...
     def __rtruediv__(self, other: float) -> Expr[float, _Shape] | Expr[float | None, _Shape]:
-        return Expr(self._arithmetic(self.plan.raw.__rtruediv__, other, division=True))
+        return Expr(self._arithmetic(self._plan.raw.__rtruediv__, other, division=True))
 
     # A descriptor's missing literal name would match even an empty
     # group of names. Keep its model and shape until the frame is known.
@@ -665,7 +670,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: Expr[list[Item], _Shape] | Expr[list[Item] | None, _Shape],
         target: Column[Name, list[Item | None] | None],
     ) -> Named[Name, list[Item | None] | None, _Shape]: ...
-    def to[Target](self, target: _Reference[Target]) -> Named[str, Target, _Shape]:
+    def to[Target](self, target: _ColumnRef[Target]) -> Named[str, Target, _Shape]:
         """Bind to a declared output without converting any values.
 
         Returns:
@@ -676,8 +681,8 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
             TypeError: If the value kind changes or the target disallows possible nulls
                 in the column or its list elements.
         """
-        field, _ = target.project()
-        return Named(Expr(self.plan.bind(field)), field)
+        field, _ = _projection_parts(target)
+        return Named(Expr(self._plan.bind(field)), field)
 
     @overload
     def sum(self: _Predicate[_Shape]) -> Expr[int, Scalar]: ...
@@ -687,14 +692,14 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         self: _Predicate[_Shape] | Expr[Number, _Shape] | Expr[Number | None, _Shape],
     ) -> Expr[int, Scalar] | Expr[Number, Scalar]:
         # Polars counts true values for Boolean inputs and returns zero for empty sums.
-        value_type = float if self.plan.value_type is float else int
-        return Expr(Plan(self.plan.raw.sum(), self.plan.inputs, value_type))
+        value_type = float if self._plan.value_type is float else int
+        return Expr(_ExprPlan(self._plan.raw.sum(), self._plan.inputs, value_type))
 
     def min(self) -> Expr[_Value | None, Scalar]:
-        return Expr(Plan(self.plan.raw.min(), self.plan.inputs, self.plan.value_type, nullable=True))
+        return Expr(_ExprPlan(self._plan.raw.min(), self._plan.inputs, self._plan.value_type, nullable=True))
 
     def max(self) -> Expr[_Value | None, Scalar]:
-        return Expr(Plan(self.plan.raw.max(), self.plan.inputs, self.plan.value_type, nullable=True))
+        return Expr(_ExprPlan(self._plan.raw.max(), self._plan.inputs, self._plan.value_type, nullable=True))
 
     def mean(self: _NumericExpr[_Shape] | _Predicate[_Shape]) -> Expr[float | None, Scalar]:
         """Compute the arithmetic mean.
@@ -702,7 +707,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Returns:
             A floating-point expression that yields null on empty or all-null input.
         """
-        return Expr(Plan(self.plan.raw.mean(), self.plan.inputs, float, nullable=True))
+        return Expr(_ExprPlan(self._plan.raw.mean(), self._plan.inputs, float, nullable=True))
 
     def implode[Item: _ListItem](self: Expr[Item, _Shape]) -> Expr[list[Item], Scalar]:
         """Collect values in order, retaining null elements.
@@ -713,10 +718,10 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Raises:
             TypeError: If the result would contain nested lists.
         """
-        item = self.plan.value_type
-        if isinstance(item, ListType):
+        item = self._plan.value_type
+        if isinstance(item, _ListType):
             raise TypeError("Nested lists are not supported")
-        return Expr(Plan(self.plan.raw.implode(), self.plan.inputs, ListType(item, self.plan.nullable)))
+        return Expr(_ExprPlan(self._plan.raw.implode(), self._plan.inputs, _ListType(item, self._plan.nullable)))
 
     def count(self) -> Expr[int, Scalar]:
         """Count non-null values.
@@ -724,7 +729,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Returns:
             The number of values excluding nulls.
         """
-        return Expr(Plan(self.plan.raw.count(), self.plan.inputs, int))
+        return Expr(_ExprPlan(self._plan.raw.count(), self._plan.inputs, int))
 
     def len(self) -> Expr[int, Scalar]:
         """Count all values.
@@ -732,7 +737,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Returns:
             The number of values including nulls.
         """
-        return Expr(Plan(self.plan.raw.len(), self.plan.inputs, int))
+        return Expr(_ExprPlan(self._plan.raw.len(), self._plan.inputs, int))
 
     @overload
     def all(self: Expr[bool, _Shape], *, ignore_nulls: bool = True) -> Expr[bool, Scalar]: ...
@@ -741,8 +746,8 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     @overload
     def all(self: Expr[bool | None, _Shape], *, ignore_nulls: bool) -> Expr[bool | None, Scalar]: ...
     def all(self, *, ignore_nulls: bool = True) -> _Predicate[Scalar]:
-        raw = self.plan.raw.all(ignore_nulls=ignore_nulls)
-        return Expr(Plan(raw, self.plan.inputs, bool, nullable=self.plan.nullable and not ignore_nulls))
+        raw = self._plan.raw.all(ignore_nulls=ignore_nulls)
+        return Expr(_ExprPlan(raw, self._plan.inputs, bool, nullable=self._plan.nullable and not ignore_nulls))
 
     @overload
     def any(self: Expr[bool, _Shape], *, ignore_nulls: bool = True) -> Expr[bool, Scalar]: ...
@@ -751,8 +756,8 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
     @overload
     def any(self: Expr[bool | None, _Shape], *, ignore_nulls: bool) -> Expr[bool | None, Scalar]: ...
     def any(self, *, ignore_nulls: bool = True) -> _Predicate[Scalar]:
-        raw = self.plan.raw.any(ignore_nulls=ignore_nulls)
-        return Expr(Plan(raw, self.plan.inputs, bool, nullable=self.plan.nullable and not ignore_nulls))
+        raw = self._plan.raw.any(ignore_nulls=ignore_nulls)
+        return Expr(_ExprPlan(raw, self._plan.inputs, bool, nullable=self._plan.nullable and not ignore_nulls))
 
     def alias[Name: LiteralString](self, name: Name) -> Named[Name, _Value, _Shape]:
         """Name the computation.
@@ -760,7 +765,7 @@ class Expr(Generic[_Value, _Shape]):  # ruff: ignore[UP046]  # Inline parameters
         Returns:
             A named computation. Pass it to the result frame's `col()` to read the stored value.
         """
-        return Named(self, _FieldSpec(name, self.plan.value_type, self.plan.nullable))
+        return Named(self, _FieldSpec(name, self._plan.value_type, self._plan.nullable))
 
 
 class _Implicit[Owner, Shape](str):
@@ -769,12 +774,11 @@ class _Implicit[Owner, Shape](str):
     __slots__ = ()
 
 
-class _Reference[Value](Expr[Value]):
-    def project(self) -> tuple[_FieldSpec, Plan]:
-        return self.plan.inputs[0], self.plan
+class _ColumnRef[Value](Expr[Value]):
+    """Read a single declared input or stored result."""
 
 
-class Column[Name: str, Value](_Reference[Value]):
+class Column[Name: str, Value](_ColumnRef[Value]):
     """Read an explicitly named column, including a previously stored result."""
 
     if TYPE_CHECKING:
@@ -782,7 +786,7 @@ class Column[Name: str, Value](_Reference[Value]):
         def _project_type(self) -> tuple[Never, FieldType[Name, Value]]: ...
 
 
-class _ModelColumn[Owner, Value, Name: str = Never](_Reference[Value]):
+class _ModelColumn[Owner, Value, Name: str = Never](_ColumnRef[Value]):
     """Read a model field whose name is determined at runtime."""
 
     if TYPE_CHECKING:
@@ -794,10 +798,10 @@ class _ModelColumn[Owner, Value, Name: str = Never](_Reference[Value]):
 class Field[Value]:
     """Declare a model field and preserve its identity across attribute reads."""
 
-    field: _FieldSpec
+    _spec: _FieldSpec
 
     def __get__[Owner](self, instance: Owner | None, owner: type[Owner]) -> _ModelColumn[Owner, Value]:
-        return _ModelColumn(read(self.field))
+        return _ModelColumn(read(self._spec))
 
 
 @dataclass(frozen=True)
@@ -805,7 +809,7 @@ class _Candidate[Name: str, Single: str, Many: str, Value, Shape]:
     """Check membership against two groups when a name could denote both."""
 
     expr: Expr[Value, Shape]
-    field: _FieldSpec
+    _spec: _FieldSpec
 
 
 class _OutputKey[Name: str, Allowed: str, Value, Shape](_Candidate[Name, Allowed, Allowed, Value, Shape]):
@@ -830,16 +834,27 @@ class Named[Name: str, Value, Shape = Rows](_OutputKey[Name, Name, Value, Shape]
         def _group_type[Item: _ListItem](self: Named[Name, Item, Rows]) -> FieldType[Name, list[Item]]: ...
         def _group_type(self) -> object: ...
 
-    @property
-    def plan(self) -> Plan:
-        return self.expr.plan
 
-    def project(self) -> tuple[_FieldSpec, Plan]:
-        return self.field, self.plan
+def _plan_of[Value, Shape](expr: Expr[Value, Shape]) -> _ExprPlan:
+    match expr:
+        case Expr(_plan=plan):
+            return plan
+        case _:
+            raise TypeError("Expected an expression")
 
 
-def read(field: _FieldSpec) -> Plan:
-    return Plan(pl.col(field.name), (field,), field.value_type, field.nullable)
+def _projection_parts(output: object) -> tuple[_FieldSpec, _ExprPlan]:
+    match output:
+        case _ColumnRef(_plan=plan):
+            return plan.inputs[0], plan
+        case Named(_spec=field, expr=expr):
+            return field, _plan_of(expr)
+        case _:
+            raise TypeError("Expected a column or a named expression. Use .alias() to name a computation.")
+
+
+def read(field: _FieldSpec) -> _ExprPlan:
+    return _ExprPlan(pl.col(field.name), (field,), field.value_type, field.nullable)
 
 
 type _ListItem = str | int | float | bool | None

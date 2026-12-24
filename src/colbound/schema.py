@@ -2,7 +2,7 @@
 
 from annotationlib import get_annotations
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, get_args, get_origin
+from typing import TYPE_CHECKING, ClassVar, get_args, get_origin
 
 import polars as pl
 
@@ -16,14 +16,14 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class _Constructor[Owner]:
+class _FrameConstructor[Owner]:
     fields: tuple[_FieldSpec, ...]
 
     def __call__(self, data: pl.DataFrame | Mapping[str, Sequence[object]]) -> Frame[Owner]:
         if isinstance(data, pl.DataFrame):
             raw = data
         else:
-            schema = pl.Schema({field.name: field.physical for field in self.fields})
+            schema = pl.Schema({field.name: field.physical_dtype for field in self.fields})
             if data.keys() != schema.keys():
                 raise ValueError("Expected exactly the declared column names")
             raw = pl.DataFrame(data, schema=schema)
@@ -52,21 +52,24 @@ def _model_fields(model: type) -> tuple[_FieldSpec, ...]:
     return tuple(fields)
 
 
-class _DataFrame:
-    def __get__[Model: Schema](self, instance: Model | None, owner: type[Model]) -> _Constructor[Model]:
-        return _Constructor(owner.__colbound_fields__)
+@dataclass(frozen=True)
+class _FrameConstructorDescriptor:
+    fields: tuple[_FieldSpec, ...]
+
+    def __get__[Model: Schema](self, instance: Model | None, owner: type[Model]) -> _FrameConstructor[Model]:
+        return _FrameConstructor(self.fields)
 
 
 class Schema:
     """Declare columns with Field[T] or exact dtype shorthands such as Int64."""
 
-    DataFrame = _DataFrame()
-    __colbound_fields__: tuple[_FieldSpec, ...]
+    DataFrame: ClassVar[_FrameConstructorDescriptor]
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
         if cls.__bases__ != (Schema,):
             raise TypeError("Declare schemas directly on Schema")
-        cls.__colbound_fields__ = _model_fields(cls)
-        for field in cls.__colbound_fields__:
+        fields = _model_fields(cls)
+        cls.DataFrame = _FrameConstructorDescriptor(fields)
+        for field in fields:
             setattr(cls, field.name, Field(field))

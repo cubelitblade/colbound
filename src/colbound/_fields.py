@@ -40,15 +40,15 @@ def _accepts(dtype: pl.DataType | type, actual: object) -> bool:
 
 
 @dataclass(frozen=True)
-class ListType:
+class _ListType:
     """Keep the element contract independent of the list's own nullability."""
 
-    inner: pl.DataType | type
-    nullable: bool = False
+    item_dtype: pl.DataType | type
+    item_nullable: bool = False
 
     @property
-    def value_type(self) -> type:
-        return _python(self.inner)
+    def item_type(self) -> type:
+        return _python(self.item_dtype)
 
 
 @dataclass(frozen=True, eq=False)
@@ -56,23 +56,23 @@ class _FieldSpec:
     """Identify a column by declaration, even when names and dtypes coincide."""
 
     name: str
-    dtype: pl.DataType | type | ListType
+    dtype: pl.DataType | type | _ListType
     nullable: bool = False
     collected_from: _FieldSpec | None = None
 
     @property
-    def value_type(self) -> type | ListType:
-        if isinstance(self.dtype, ListType):
-            return ListType(self.dtype.value_type, self.dtype.nullable)
+    def value_type(self) -> type | _ListType:
+        if isinstance(self.dtype, _ListType):
+            return _ListType(self.dtype.item_type, self.dtype.item_nullable)
         return _python(self.dtype)
 
     @property
-    def physical(self) -> pl.DataType | type:
-        return pl.List(self.dtype.inner) if isinstance(self.dtype, ListType) else self.dtype
+    def physical_dtype(self) -> pl.DataType | type:
+        return pl.List(self.dtype.item_dtype) if isinstance(self.dtype, _ListType) else self.dtype
 
     def accepts(self, actual: pl.DataType) -> bool:
-        if isinstance(self.dtype, ListType):
-            return isinstance(actual, pl.List) and _accepts(self.dtype.inner, actual.inner)
+        if isinstance(self.dtype, _ListType):
+            return isinstance(actual, pl.List) and _accepts(self.dtype.item_dtype, actual.inner)
         return _accepts(self.dtype, actual)
 
 
@@ -109,7 +109,7 @@ def declare(name: str, annotation: object) -> _FieldSpec:
     if not isinstance(name, str) or not name:
         raise ValueError("Expected a non-empty column name")
     if isinstance(annotation, pl.List):
-        return _FieldSpec(name, ListType(_scalar(annotation.inner)))
+        return _FieldSpec(name, _ListType(_scalar(annotation.inner)))
     if is_dtype(annotation):
         return _FieldSpec(name, _scalar(annotation))
     annotation, nullable, dtype = _unwrap(name, annotation)
@@ -123,4 +123,4 @@ def declare(name: str, annotation: object) -> _FieldSpec:
         if not isinstance(dtype, pl.List) or inner is not None:
             raise TypeError(f"Incompatible Polars dtype for {name}")
         inner = dtype.inner
-    return _FieldSpec(name, ListType(_resolve(name, item, inner), optional), nullable)
+    return _FieldSpec(name, _ListType(_resolve(name, item, inner), optional), nullable)

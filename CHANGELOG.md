@@ -17,6 +17,10 @@ Public releases use their release dates.
 - The class behind `cb.Field[T]` is now named `Field`. Replace direct imports of `Descriptor` with
   `from colbound import Field`. Model columns now use a private type. If you annotated a helper parameter
   with `BoundColumn` for arithmetic, use `cb.Expr[T]` for the value type you need.
+- Frame and series validation details, expression plans, and projection helpers are now private.
+  Use `df.raw.columns` for column names and `named.expr` to continue a calculation. Build frames with
+  `Model.DataFrame()` or `cb.from_polars()` and obtain series through indexing. Direct dataclass construction
+  with the previous internal keyword arguments is no longer supported.
 
 ### Removed
 
