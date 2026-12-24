@@ -6,6 +6,8 @@ Public releases use their release dates.
 
 ## Unreleased
 
+## 0.1.0.dev6 - 2026-12-24
+
 ### Added
 
 - `Expr.cast()` converts scalar values to a Polars data type. By default, invalid values raise an error when
